@@ -25,6 +25,8 @@ import moe.rukamori.archivetune.constants.TogetherAllowGuestsToControlPlaybackKe
 import moe.rukamori.archivetune.constants.TogetherDefaultPortKey
 import moe.rukamori.archivetune.constants.TogetherDisplayNameKey
 import moe.rukamori.archivetune.constants.TogetherLastJoinLinkKey
+import moe.rukamori.archivetune.constants.TogetherOnlineServerUrlKey
+import moe.rukamori.archivetune.constants.TogetherOnlineTokenKey
 import moe.rukamori.archivetune.constants.TogetherRequireHostApprovalToJoinKey
 import moe.rukamori.archivetune.constants.TogetherWelcomeShownKey
 import moe.rukamori.archivetune.playback.MusicService
@@ -55,6 +57,8 @@ data class MusicTogetherPreferences(
     val requireHostApprovalToJoin: Boolean,
     val lastJoinLink: String,
     val welcomeShown: Boolean,
+    val onlineServerUrl: String,
+    val onlineToken: String,
 )
 
 data class MusicTogetherSnapshot(
@@ -84,6 +88,8 @@ class MusicTogetherRepository
                         requireHostApprovalToJoin = preferences[TogetherRequireHostApprovalToJoinKey] ?: false,
                         lastJoinLink = preferences[TogetherLastJoinLinkKey] ?: "",
                         welcomeShown = preferences[TogetherWelcomeShownKey] ?: false,
+                        onlineServerUrl = preferences[TogetherOnlineServerUrlKey] ?: "",
+                        onlineToken = preferences[TogetherOnlineTokenKey] ?: "",
                     )
                 }.distinctUntilChanged()
 
@@ -136,6 +142,22 @@ class MusicTogetherRepository
         suspend fun setWelcomeShown(value: Boolean) {
             context.dataStore.edit { preferences ->
                 preferences[TogetherWelcomeShownKey] = value
+            }
+        }
+
+        suspend fun setOnlineServerUrl(value: String) {
+            val normalized =
+                moe.rukamori.archivetune.together.TogetherOnlineEndpoint
+                    .normalizeBaseUrlOrNull(value)
+                    ?: value.trim().trimEnd('/')
+            context.dataStore.edit { preferences ->
+                preferences[TogetherOnlineServerUrlKey] = normalized
+            }
+        }
+
+        suspend fun setOnlineToken(value: String) {
+            context.dataStore.edit { preferences ->
+                preferences[TogetherOnlineTokenKey] = value.trim()
             }
         }
 

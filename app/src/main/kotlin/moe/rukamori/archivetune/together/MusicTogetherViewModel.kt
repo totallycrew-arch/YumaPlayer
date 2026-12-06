@@ -37,6 +37,7 @@ import moe.rukamori.archivetune.together.MusicTogetherSessionActionsUseCase
 import moe.rukamori.archivetune.together.MusicTogetherSnapshot
 import moe.rukamori.archivetune.together.ObserveMusicTogetherStateUseCase
 import moe.rukamori.archivetune.together.TogetherLink
+import moe.rukamori.archivetune.together.TogetherOnlineEndpoint
 import moe.rukamori.archivetune.together.TogetherRole
 import moe.rukamori.archivetune.together.TogetherRoomSettings
 import moe.rukamori.archivetune.together.TogetherRoomState
@@ -71,6 +72,7 @@ data class MusicTogetherUiModel(
     val playback: MusicTogetherPlaybackUiModel,
     val host: MusicTogetherHostUiModel,
     val join: MusicTogetherJoinUiModel,
+    val onlineConfig: MusicTogetherOnlineConfigUiModel,
     val participants: MusicTogetherParticipantUiModels,
     val activityLog: MusicTogetherActivityLogUiModels,
 )
@@ -85,6 +87,11 @@ sealed interface MusicTogetherDialogUiState {
 
     data class Port(
         val initialValue: String,
+    ) : MusicTogetherDialogUiState
+
+    data class OnlineServer(
+        val serverUrl: String,
+        val token: String,
     ) : MusicTogetherDialogUiState
 
     data class Join(
@@ -162,6 +169,12 @@ data class MusicTogetherJoinUiModel(
     val joined: Boolean,
     val waitingApproval: Boolean,
     val joining: Boolean,
+)
+
+@Immutable
+data class MusicTogetherOnlineConfigUiModel(
+    val serverUrl: String,
+    val token: String,
 )
 
 @Immutable
@@ -268,6 +281,8 @@ class MusicTogetherViewModel
                                     requireHostApprovalToJoin = false,
                                     lastJoinLink = "",
                                     welcomeShown = false,
+                                    onlineServerUrl = "",
+                                    onlineToken = "",
                                 ),
                             sessionState = TogetherSessionState.Error(message = throwable.message.orEmpty()),
                         ),
@@ -368,6 +383,29 @@ class MusicTogetherViewModel
             val port = value.trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: return
             viewModelScope.launch(Dispatchers.IO) {
                 updatePreferences.setPort(port)
+            }
+        }
+
+        fun openOnlineServerDialog() {
+            val model = successModel() ?: return
+            dialog.value =
+                MusicTogetherDialogUiState.OnlineServer(
+                    serverUrl = model.onlineConfig.serverUrl,
+                    token = model.onlineConfig.token,
+                )
+        }
+
+        fun submitOnlineServer(
+            serverUrl: String,
+            token: String,
+        ) {
+            if (serverUrl.isNotBlank() && !TogetherOnlineEndpoint.isValidServerUrl(serverUrl)) {
+                effectsFlow.tryEmit(MusicTogetherEffect.ToastMessage(R.string.together_invalid_server_address))
+                return
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                updatePreferences.setOnlineServerUrl(serverUrl)
+                updatePreferences.setOnlineToken(token)
             }
         }
 
@@ -652,6 +690,11 @@ class MusicTogetherViewModel
                     waitingApproval = isWaitingApproval,
                     joining = isJoining,
                 )
+            val onlineConfig =
+                MusicTogetherOnlineConfigUiModel(
+                    serverUrl = preferences.onlineServerUrl,
+                    token = preferences.onlineToken,
+                )
             val showModerationActions = state is TogetherSessionState.HostingOnline
             val participantModels =
                 MusicTogetherParticipantUiModels(
@@ -682,6 +725,7 @@ class MusicTogetherViewModel
                 playback = playback,
                 host = host,
                 join = join,
+                onlineConfig = onlineConfig,
                 participants = participantModels,
                 activityLog = log,
             )

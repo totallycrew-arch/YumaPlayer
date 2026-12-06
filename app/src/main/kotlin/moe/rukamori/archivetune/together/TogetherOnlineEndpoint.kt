@@ -13,8 +13,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import moe.rukamori.archivetune.BuildConfig
 import moe.rukamori.archivetune.constants.TogetherOnlineEndpointCacheKey
 import moe.rukamori.archivetune.constants.TogetherOnlineEndpointLastCheckedAtKey
+import moe.rukamori.archivetune.constants.TogetherOnlineServerUrlKey
+import moe.rukamori.archivetune.constants.TogetherOnlineTokenKey
 import moe.rukamori.archivetune.utils.getAsync
 import java.net.URI
 import java.util.concurrent.TimeUnit
@@ -37,7 +40,49 @@ object TogetherOnlineEndpoint {
             }
         }
 
+    /**
+     * Base URL entered by the user in Settings → Music Together → Online server.
+     * Returns null when unset or malformed so callers fall back to discovery.
+     */
+    suspend fun configuredBaseUrlOrNull(dataStore: DataStore<Preferences>): String? =
+        normalizeBaseUrlOrNull(dataStore.getAsync(TogetherOnlineServerUrlKey).orEmpty())
+
+    /**
+     * Access token for the online relay: the user-configured value wins, otherwise the
+     * build-time token from `local.properties` / CI secrets (`TOGETHER_BEARER_TOKEN`).
+     */
+    suspend fun bearerTokenOrNull(dataStore: DataStore<Preferences>): String? {
+        val configured = dataStore.getAsync(TogetherOnlineTokenKey)?.trim().orEmpty()
+        if (configured.isNotBlank()) return configured
+        return BuildConfig.TOGETHER_BEARER_TOKEN.trim().takeIf { it.isNotBlank() }
+    }
+
+    /** Accepts `http(s)://` as well as pasted `ws(s)://` values, normalizing to `http(s)://`. */
+    fun normalizeBaseUrlOrNull(raw: String): String? {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isBlank()) return null
+
+        val lowered = trimmed.lowercase()
+        val candidate =
+            when {
+                lowered.startsWith("wss://") -> "https://${trimmed.substring(6)}"
+                lowered.startsWith("ws://") -> "http://${trimmed.substring(5)}"
+                else -> trimmed
+            }
+
+        val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.trim()?.lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        if (uri.host?.trim().isNullOrBlank()) return null
+
+        return candidate
+    }
+
+    fun isValidServerUrl(raw: String): Boolean = normalizeBaseUrlOrNull(raw) != null
+
     suspend fun baseUrlOrNull(dataStore: DataStore<Preferences>): String? {
+        configuredBaseUrlOrNull(dataStore)?.let { configured -> return configured }
+
         val now = System.currentTimeMillis()
         val cached = dataStore.getAsync(TogetherOnlineEndpointCacheKey)?.trim().orEmpty()
         val lastCheckedAt = dataStore.getAsync(TogetherOnlineEndpointLastCheckedAtKey, 0L)

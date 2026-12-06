@@ -45,6 +45,7 @@ Development rules, standards, step-by-step guides, and agent guidelines.
 - **CODING_STANDARD.md** — Code style, ViewModel conventions, Mappers, and Coroutine safety.
 - **DEVELOPMENT_GUIDE.md** — Step-by-step recipes (adding screens, lyrics providers, new modules).
 - **PLAYLIST_COPY.md** — How Spotify placeholders, playlist copies and editable Spotify copies work.
+- **TOGETHER_SELF_HOSTING.md** — Music Together online sessions: in-app server configuration and the relay server contract.
 - **TECHSTACK.md** — Pinned toolchain versions, approved libraries, and forbidden dependencies.
 
 ### 3. 🎨 [Design](./design/)

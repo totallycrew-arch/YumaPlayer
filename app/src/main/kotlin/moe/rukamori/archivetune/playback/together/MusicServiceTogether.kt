@@ -197,9 +197,8 @@ internal fun MusicService.startTogetherOnlineHost(
         }
 
         val togetherToken =
-            moe.rukamori.archivetune.BuildConfig.TOGETHER_BEARER_TOKEN
-                .trim()
-                .takeIf { it.isNotBlank() }
+            moe.rukamori.archivetune.together.TogetherOnlineEndpoint
+                .bearerTokenOrNull(dataStore)
         if (togetherToken == null) {
             scope.launch(SilentHandler) {
                 togetherSessionState.value =
@@ -577,9 +576,8 @@ internal fun MusicService.joinTogetherOnline(
         }
 
         val togetherToken =
-            moe.rukamori.archivetune.BuildConfig.TOGETHER_BEARER_TOKEN
-                .trim()
-                .takeIf { it.isNotBlank() }
+            moe.rukamori.archivetune.together.TogetherOnlineEndpoint
+                .bearerTokenOrNull(dataStore)
         if (togetherToken == null) {
             scope.launch(SilentHandler) {
                 togetherSessionState.value =

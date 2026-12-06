@@ -109,6 +109,7 @@ import moe.rukamori.archivetune.together.MusicTogetherDialogUiState
 import moe.rukamori.archivetune.together.MusicTogetherEffect
 import moe.rukamori.archivetune.together.MusicTogetherHostUiModel
 import moe.rukamori.archivetune.together.MusicTogetherJoinUiModel
+import moe.rukamori.archivetune.together.MusicTogetherOnlineConfigUiModel
 import moe.rukamori.archivetune.together.MusicTogetherParticipantUiModel
 import moe.rukamori.archivetune.together.MusicTogetherParticipantUiModels
 import moe.rukamori.archivetune.together.MusicTogetherPlaybackUiModel
@@ -258,12 +259,12 @@ private fun MusicTogetherContent(
                 }
                 if (model.host.visible) {
                     item(contentType = "host") {
-                        HostControlsCard(host = model.host, viewModel = viewModel)
+                        HostControlsCard(host = model.host, onlineConfig = model.onlineConfig, viewModel = viewModel)
                     }
                 }
                 if (!model.status.active) {
                     item(contentType = "join") {
-                        JoinControlsCard(join = model.join, viewModel = viewModel)
+                        JoinControlsCard(join = model.join, onlineConfig = model.onlineConfig, viewModel = viewModel)
                     }
                 }
             }
@@ -327,12 +328,12 @@ private fun MusicTogetherContent(
             }
             if (model.host.visible) {
                 item(contentType = "host") {
-                    HostControlsCard(host = model.host, viewModel = viewModel)
+                    HostControlsCard(host = model.host, onlineConfig = model.onlineConfig, viewModel = viewModel)
                 }
             }
             if (!model.status.active) {
                 item(contentType = "join") {
-                    JoinControlsCard(join = model.join, viewModel = viewModel)
+                    JoinControlsCard(join = model.join, onlineConfig = model.onlineConfig, viewModel = viewModel)
                 }
             }
             item(contentType = "participants") {
@@ -387,6 +388,15 @@ private fun MusicTogetherDialogs(
                         imeAction = ImeAction.Done,
                     ),
                 onDone = viewModel::submitPort,
+                onDismiss = viewModel::dismissDialog,
+            )
+        }
+
+        is MusicTogetherDialogUiState.OnlineServer -> {
+            OnlineServerDialog(
+                initialServerUrl = dialog.serverUrl,
+                initialToken = dialog.token,
+                onDone = viewModel::submitOnlineServer,
                 onDismiss = viewModel::dismissDialog,
             )
         }
@@ -673,6 +683,7 @@ private fun PlaybackCard(playback: MusicTogetherPlaybackUiModel) {
 @Composable
 private fun HostControlsCard(
     host: MusicTogetherHostUiModel,
+    onlineConfig: MusicTogetherOnlineConfigUiModel,
     viewModel: MusicTogetherViewModel,
 ) {
     SectionCard(
@@ -699,7 +710,7 @@ private fun HostControlsCard(
                 Text(text = stringResource(R.string.together_online))
             }
         }
-        val rowCount = if (!host.onlineMode) 5 else 4
+        val rowCount = 5
         var rowIndex = 0
         Column(verticalArrangement = Arrangement.spacedBy(SettingsDimensions.SegmentGap)) {
             SettingsRow(
@@ -710,7 +721,17 @@ private fun HostControlsCard(
                 position = yumaSegmentPosition(rowIndex++, rowCount),
                 onClick = viewModel::openDisplayNameDialog,
             )
-            if (!host.onlineMode) {
+            if (host.onlineMode) {
+                SettingsRow(
+                    iconResId = R.drawable.website,
+                    titleResId = R.string.together_online_server,
+                    subtitle = onlineConfig.serverUrl.ifBlank { stringResource(R.string.together_online_server_unset) },
+                    subtitleMaxLines = 2,
+                    shape = segmentedSettingsItemShape(rowIndex, rowCount),
+                    position = yumaSegmentPosition(rowIndex++, rowCount),
+                    onClick = viewModel::openOnlineServerDialog,
+                )
+            } else {
                 SettingsRow(
                     iconResId = R.drawable.link,
                     titleResId = R.string.together_port,
@@ -774,6 +795,7 @@ private fun HostControlsCard(
 @Composable
 private fun JoinControlsCard(
     join: MusicTogetherJoinUiModel,
+    onlineConfig: MusicTogetherOnlineConfigUiModel,
     viewModel: MusicTogetherViewModel,
 ) {
     SectionCard(
@@ -802,15 +824,27 @@ private fun JoinControlsCard(
                 Text(text = stringResource(R.string.together_join_code))
             }
         }
+        val joinRowCount = if (join.onlineMode) 2 else 1
         SettingsRow(
             iconResId = R.drawable.input,
             titleResId = R.string.join_session,
             subtitle = join.input.trim().ifBlank { stringResource(join.hintResId) },
             subtitleMaxLines = 2,
-            shape = segmentedSettingsItemShape(0, 1),
-            position = yumaSegmentPosition(0, 1),
+            shape = segmentedSettingsItemShape(0, joinRowCount),
+            position = yumaSegmentPosition(0, joinRowCount),
             onClick = if (!join.disabled && !join.joining && !join.joined && !join.waitingApproval) viewModel::openJoinDialog else null,
         )
+        if (join.onlineMode) {
+            SettingsRow(
+                iconResId = R.drawable.website,
+                titleResId = R.string.together_online_server,
+                subtitle = onlineConfig.serverUrl.ifBlank { stringResource(R.string.together_online_server_unset) },
+                subtitleMaxLines = 2,
+                shape = segmentedSettingsItemShape(1, joinRowCount),
+                position = yumaSegmentPosition(1, joinRowCount),
+                onClick = viewModel::openOnlineServerDialog,
+            )
+        }
         FilledTonalButton(
             enabled = join.canJoin,
             onClick = viewModel::joinSession,
