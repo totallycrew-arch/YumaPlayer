@@ -925,10 +925,12 @@ val GitHubContributorsLastCheckedAtKey = longPreferencesKey("github_contributors
 val GitHubTranslationContributorsJsonKey = stringPreferencesKey("github_translation_contributors_json")
 val GitHubTranslationContributorsLastCheckedAtKey = longPreferencesKey("github_translation_contributors_last_checked_at")
 
-val GitHubReleasesEtagKey = stringPreferencesKey("github_releases_etag")
-val GitHubReleasesJsonKey = stringPreferencesKey("github_releases_json")
-val GitHubReleasesLastCheckedAtKey = longPreferencesKey("github_releases_last_checked_at")
-val GitHubReleasesFingerprintKey = stringPreferencesKey("github_releases_fingerprint")
+// Suffixed with `fork_` after the updater was repointed at the maintained fork, so caches
+// written by builds that tracked the official repository are ignored.
+val GitHubReleasesEtagKey = stringPreferencesKey("fork_github_releases_etag")
+val GitHubReleasesJsonKey = stringPreferencesKey("fork_github_releases_json")
+val GitHubReleasesLastCheckedAtKey = longPreferencesKey("fork_github_releases_last_checked_at")
+val GitHubReleasesFingerprintKey = stringPreferencesKey("fork_github_releases_fingerprint")
 val DismissedUpdateVersionKey = stringPreferencesKey("dismissed_update_version")
 
 val TogetherOnlineEndpointCacheKey = stringPreferencesKey("together_online_endpoint_cache")

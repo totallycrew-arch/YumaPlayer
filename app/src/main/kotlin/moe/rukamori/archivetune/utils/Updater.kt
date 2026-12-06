@@ -53,12 +53,21 @@ private data class ReleasesNetworkResult(
 object Updater {
     private val client = HttpClient()
     private const val ReleaseCacheCheckIntervalMs: Long = 6 * 60 * 60 * 1000L
-    private const val StableReleaseBaseUrl = "https://github.com/MuwMx/YumaPlayer/releases"
-    private const val CanaryReleaseBaseUrl = "https://github.com/MuwMx/YumaCanary/releases"
-    private val GitHubCanaryReleasesEtagKey = stringPreferencesKey("github_canary_releases_etag")
-    private val GitHubCanaryReleasesJsonKey = stringPreferencesKey("github_canary_releases_json")
-    private val GitHubCanaryReleasesLastCheckedAtKey = longPreferencesKey("github_canary_releases_last_checked_at")
-    private val GitHubCanaryReleasesFingerprintKey = stringPreferencesKey("github_canary_releases_fingerprint")
+
+    /**
+     * Repository the in-app updater talks to (releases API + commits feed).
+     * Pointed at the maintained fork so the app never offers official releases it cannot download.
+     */
+    private const val ReleaseRepo = "totallycrew-arch/YumaPlayer"
+    private const val StableReleaseBaseUrl = "https://github.com/$ReleaseRepo/releases"
+    private const val CanaryReleaseBaseUrl = "https://github.com/$ReleaseRepo/releases"
+
+    // Cache keys are suffixed with `fork_` so caches written by builds tracking the official
+    // repository are ignored (and effectively invalidated) after the updater cutover.
+    private val GitHubCanaryReleasesEtagKey = stringPreferencesKey("fork_github_canary_releases_etag")
+    private val GitHubCanaryReleasesJsonKey = stringPreferencesKey("fork_github_canary_releases_json")
+    private val GitHubCanaryReleasesLastCheckedAtKey = longPreferencesKey("fork_github_canary_releases_last_checked_at")
+    private val GitHubCanaryReleasesFingerprintKey = stringPreferencesKey("fork_github_canary_releases_fingerprint")
     var lastCheckTime = -1L
         private set
     private var latestReleaseTag: String? = null
@@ -249,6 +258,20 @@ object Updater {
         }
     }
 
+    /**
+     * The maintained fork publishes no releases, so an empty release list means "nothing newer
+     * than the installed build" instead of an error. Callers compare the returned tag against
+     * [BuildConfig.VERSION_NAME], which resolves this to "up to date".
+     */
+    private fun upToDateRelease(): ReleaseInfo =
+        ReleaseInfo(
+            tagName = BuildConfig.VERSION_NAME,
+            name = BuildConfig.VERSION_NAME,
+            body = null,
+            publishedAt = "",
+            htmlUrl = StableReleaseBaseUrl,
+        )
+
     internal fun findLatestRelease(releases: List<ReleaseInfo>): ReleaseInfo? {
         if (releases.isEmpty()) return null
         val stableReleases = releases.filter { !it.prerelease }
@@ -400,7 +423,7 @@ object Updater {
         cachedEtag: String?,
         isCanary: Boolean = false,
     ): ReleasesNetworkResult {
-        val repo = if (isCanary) "MuwMx/YumaCanary" else "MuwMx/YumaPlayer"
+        val repo = ReleaseRepo
         val response: HttpResponse =
             client.get("https://api.github.com/repos/$repo/releases?per_page=$perPage") {
                 headers {
@@ -480,7 +503,7 @@ object Updater {
             val releases = getAllReleases(forceRefresh = forceRefresh).getOrThrow()
             val latest =
                 findLatestRelease(releases)
-                    ?: throw IllegalStateException("No releases found")
+                    ?: upToDateRelease()
             lastCheckTime = System.currentTimeMillis()
             latestReleaseTag = latest.tagName
             latestReleaseDownloadUrl = latest.downloadUrl
@@ -596,7 +619,7 @@ object Updater {
             val releases = getAllCanaryReleases(forceRefresh = forceRefresh).getOrThrow()
             val latest =
                 findLatestCanaryRelease(releases)
-                    ?: throw IllegalStateException("No canary releases found")
+                    ?: upToDateRelease()
             lastCheckTime = System.currentTimeMillis()
             latestCanaryReleaseTag = latest.tagName
             latest
@@ -608,9 +631,9 @@ object Updater {
     ): Result<List<GitCommit>> =
         runCatching {
             val url = if (branch.isNotBlank()) {
-                "https://api.github.com/repos/MuwMx/YumaPlayer/commits?sha=$branch&per_page=$count"
+                "https://api.github.com/repos/$ReleaseRepo/commits?sha=$branch&per_page=$count"
             } else {
-                "https://api.github.com/repos/MuwMx/YumaPlayer/commits?per_page=$count"
+                "https://api.github.com/repos/$ReleaseRepo/commits?per_page=$count"
             }
             val response = client.get(url) {
                 headers {

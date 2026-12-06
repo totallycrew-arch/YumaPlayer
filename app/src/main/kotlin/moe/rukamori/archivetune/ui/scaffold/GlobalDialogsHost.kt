@@ -335,11 +335,11 @@ fun BoxScope.GlobalDialogsHost(
                 val releaseUrl =
                     if (latestUpdateChannel == UpdateChannel.DAILY_NIGHTLY) {
                         Updater.getLatestCanaryDownloadUrl().ifBlank {
-                            "https://github.com/MuwMx/YumaCanary/releases/latest"
+                            "https://github.com/totallycrew-arch/YumaPlayer/releases"
                         }
                     } else {
                         Updater.getLatestDownloadUrl().ifBlank {
-                            "https://github.com/MuwMx/YumaPlayer/releases/latest"
+                            "https://github.com/totallycrew-arch/YumaPlayer/releases"
                         }
                     }
                 try {
