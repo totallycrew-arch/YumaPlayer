@@ -53,8 +53,8 @@ android {
     applicationId = "re.muwmix.yumaplayer"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.2.0-RC.4"
+        versionCode = 10
+        versionName = "1.2.0-RC.4.1"
 
         manifestPlaceholders["appName"] = "@string/app_name"
 
@@ -206,6 +206,8 @@ android {
                 applicationIdSuffix = ".canary"
                 manifestPlaceholders["appName"] = "@string/app_name_canary"
             } else {
+                // Fork release: coexists with the official app instead of replacing it.
+                applicationIdSuffix = ".fork"
                 manifestPlaceholders["appName"] = "@string/app_name"
             }
 
