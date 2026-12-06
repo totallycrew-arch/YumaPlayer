@@ -266,7 +266,6 @@ private fun MusicTogetherContent(
                     item(contentType = "host") {
                         HostControlsCard(
                             host = model.host,
-                            onlineServers = model.onlineServers,
                             onlineConfig = model.onlineConfig,
                             viewModel = viewModel,
                         )
@@ -276,7 +275,6 @@ private fun MusicTogetherContent(
                     item(contentType = "join") {
                         JoinControlsCard(
                             join = model.join,
-                            onlineServers = model.onlineServers,
                             viewModel = viewModel,
                         )
                     }
@@ -344,7 +342,6 @@ private fun MusicTogetherContent(
                 item(contentType = "host") {
                     HostControlsCard(
                         host = model.host,
-                        onlineServers = model.onlineServers,
                         onlineConfig = model.onlineConfig,
                         viewModel = viewModel,
                     )
@@ -354,7 +351,6 @@ private fun MusicTogetherContent(
                 item(contentType = "join") {
                     JoinControlsCard(
                         join = model.join,
-                        onlineServers = model.onlineServers,
                         viewModel = viewModel,
                     )
                 }
@@ -411,16 +407,6 @@ private fun MusicTogetherDialogs(
                         imeAction = ImeAction.Done,
                     ),
                 onDone = viewModel::submitPort,
-                onDismiss = viewModel::dismissDialog,
-            )
-        }
-
-        is MusicTogetherDialogUiState.OnlineServers -> {
-            OnlineServersDialog(
-                value = dialog.value,
-                error = dialog.error,
-                onValueChange = viewModel::updateOnlineServersInput,
-                onConfirm = viewModel::submitOnlineServers,
                 onDismiss = viewModel::dismissDialog,
             )
         }
@@ -716,7 +702,6 @@ private fun PlaybackCard(playback: MusicTogetherPlaybackUiModel) {
 @Composable
 private fun HostControlsCard(
     host: MusicTogetherHostUiModel,
-    onlineServers: List<String>,
     onlineConfig: MusicTogetherOnlineConfigUiModel,
     viewModel: MusicTogetherViewModel,
 ) {
@@ -741,7 +726,7 @@ private fun HostControlsCard(
                 onClick = { viewModel.setHostModeOnline(true) },
             )
         }
-        val rowCount = if (host.onlineMode) 6 else 5
+        val rowCount = 5
         var rowIndex = 0
         Column(verticalArrangement = Arrangement.spacedBy(SettingsDimensions.SegmentGap)) {
             SettingsRow(
@@ -753,15 +738,6 @@ private fun HostControlsCard(
                 onClick = viewModel::openDisplayNameDialog,
             )
             if (host.onlineMode) {
-                SettingsRow(
-                    iconResId = R.drawable.link,
-                    titleResId = R.string.together_online_servers,
-                    subtitle = onlineServers.ifEmpty { null }?.joinToString(", ") ?: stringResource(R.string.together_online_servers_empty),
-                    subtitleMaxLines = 2,
-                    shape = segmentedSettingsItemShape(rowIndex, rowCount),
-                    position = yumaSegmentPosition(rowIndex++, rowCount),
-                    onClick = viewModel::openOnlineServersDialog,
-                )
                 SettingsRow(
                     iconResId = R.drawable.website,
                     titleResId = R.string.together_online_server,
@@ -835,7 +811,6 @@ private fun HostControlsCard(
 @Composable
 private fun JoinControlsCard(
     join: MusicTogetherJoinUiModel,
-    onlineServers: List<String>,
     viewModel: MusicTogetherViewModel,
 ) {
     SectionCard(
@@ -862,20 +837,9 @@ private fun JoinControlsCard(
                 onClick = { if (!join.disabled) viewModel.setJoinModeOnline(true) },
             )
         }
-        val rowCount = if (join.onlineMode) 2 else 1
+        val rowCount = 1
         var rowIndex = 0
         Column(verticalArrangement = Arrangement.spacedBy(SettingsDimensions.SegmentGap)) {
-            if (join.onlineMode) {
-                SettingsRow(
-                    iconResId = R.drawable.link,
-                    titleResId = R.string.together_online_servers,
-                    subtitle = onlineServers.ifEmpty { null }?.joinToString(", ") ?: stringResource(R.string.together_online_servers_empty),
-                    subtitleMaxLines = 2,
-                    shape = segmentedSettingsItemShape(rowIndex, rowCount),
-                    position = yumaSegmentPosition(rowIndex++, rowCount),
-                    onClick = if (!join.disabled) viewModel::openOnlineServersDialog else null,
-                )
-            }
             SettingsRow(
                 iconResId = R.drawable.input,
                 titleResId = R.string.join_session,
@@ -1543,62 +1507,6 @@ private fun InstructionRow(
             )
         }
     }
-}
-
-@Composable
-private fun OnlineServersDialog(
-    value: String,
-    error: String?,
-    onValueChange: (String) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(text = stringResource(R.string.together_online_servers)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(MusicTogetherSpacing.xs)) {
-                Text(
-                    text = stringResource(R.string.together_online_servers_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 3,
-                    maxLines = 6,
-                    placeholder = { Text(text = "https://together.example.com") },
-                    isError = error != null,
-                    supportingText =
-                        error?.let { message ->
-                            {
-                                Text(
-                                    text = message,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        },
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                shapes = ButtonDefaults.shapes(),
-            ) {
-                Text(text = stringResource(android.R.string.ok))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
-                Text(text = stringResource(android.R.string.cancel))
-            }
-        },
-    )
 }
 
 @Composable

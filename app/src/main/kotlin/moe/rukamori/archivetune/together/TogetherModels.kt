@@ -52,6 +52,10 @@ data class TogetherRoomState(
     val repeatMode: Int = 0,
     val shuffleEnabled: Boolean = false,
     val sentAtElapsedRealtimeMs: Long = 0L,
+    // Participant id who triggered the latest playback change (blank = host).
+    // Lets the activity log name a guest who used control permissions instead
+    // of always attributing changes to the host. Unknown to older clients.
+    val lastActorId: String = "",
 )
 
 @Immutable

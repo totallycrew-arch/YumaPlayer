@@ -34,6 +34,16 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 
+/** How long the host keeps retrying after an established session drops (measured from the drop). */
+private const val ReconnectAfterDropWindowMs = 150_000L
+
+/**
+ * Minimum uptime for connect() to count as "a session actually ran". Guards the drop window
+ * against a server that accepts the socket and closes it immediately, which would otherwise
+ * refresh the window forever.
+ */
+private const val MinEstablishedSessionMs = 5_000L
+
 internal data class TogetherPendingGuestControl(
     val desiredIsPlaying: Boolean? = null,
     val desiredIndex: Int? = null,
@@ -108,6 +118,8 @@ internal fun MusicService.startTogetherHost(
 
         server.onEvent = { event ->
             ioScope.launch(SilentHandler) {
+                // Ignore events from a server instance that has already been replaced/stopped.
+                if (togetherServer !== server) return@launch
                 handleTogetherHostEvent(event) { server.currentSettings() }
             }
         }
@@ -251,6 +263,9 @@ internal fun MusicService.startTogetherOnlineHost(
 
         onlineHost.onEvent = { event ->
             ioScope.launch(SilentHandler) {
+                // A dying old host instance must never tear down the current session.
+                if (togetherOnlineHost !== onlineHost) return@launch
+                Timber.tag("TogetherDebug").d("online host event: $event")
                 handleTogetherHostEvent(event) { onlineHost.currentSettings() }
             }
         }
@@ -287,7 +302,70 @@ internal fun MusicService.startTogetherOnlineHost(
         togetherOnlineConnectJob?.cancel()
         togetherOnlineConnectJob =
             ioScope.launch(SilentHandler) {
-                onlineHost.connect(wsUrl)
+                // Own the reconnect policy here: connect() returns null once an established
+                // session ends (socket drop); a Throwable means it never connected at all.
+                // The HostingOnline state — and with it the session code — stays untouched so
+                // guests never see the room disappear across a reconnect.
+                var retryDelayMs = 1_000L
+                var failedAttempts = 0
+                // 0 until the first established session ends, then 150s measured from THAT
+                // drop. Anchoring this to job start made any session longer than 150s give up
+                // instantly on its first drop (the deadline was already in the past).
+                var dropDeadlineElapsedMs = 0L
+                while (togetherOnlineHost === onlineHost) {
+                    val connectStartedAtElapsedMs = SystemClock.elapsedRealtime()
+                    val failure = onlineHost.connect(wsUrl)
+                    if (togetherOnlineHost !== onlineHost) return@launch
+
+                    // connect() also returns null when the socket opens and dies right away
+                    // (runLoop swallows the close). Only count sessions that actually ran as
+                    // established, so a server that accepts-then-closes cannot keep the drop
+                    // window refreshed forever.
+                    val sessionRanMs = SystemClock.elapsedRealtime() - connectStartedAtElapsedMs
+                    if (failure == null && sessionRanMs >= MinEstablishedSessionMs) {
+                        // A session ran and ended: fresh backoff and a fresh drop window.
+                        failedAttempts = 0
+                        retryDelayMs = 1_000L
+                        dropDeadlineElapsedMs =
+                            SystemClock.elapsedRealtime() + ReconnectAfterDropWindowMs
+                    } else {
+                        ++failedAttempts
+                    }
+
+                    val giveUp =
+                        if (dropDeadlineElapsedMs == 0L) {
+                            // Never got a session up: give up after 3 quick failures.
+                            failedAttempts >= 3
+                        } else {
+                            // Had a session: keep retrying until the drop window expires,
+                            // regardless of how many individual attempts fail inside it.
+                            SystemClock.elapsedRealtime() >= dropDeadlineElapsedMs
+                        }
+
+                    if (giveUp) {
+                        val message =
+                            failure?.let { onlineHost.connectionFailureMessage(it) }
+                                ?: getString(R.string.network_unavailable)
+                        Timber.tag("TogetherDebug")
+                            .w(failure, "online host gave up reconnecting: $message")
+                        // Run teardown from a separate job: stopTogetherInternal cancels this
+                        // very coroutine, and doing that in place would abort the cleanup.
+                        ioScope.launch(SilentHandler) {
+                            togetherSessionState.value =
+                                moe.rukamori.archivetune.together.TogetherSessionState.Error(
+                                    message = message,
+                                    recoverable = true,
+                                )
+                            stopTogetherInternal()
+                        }
+                        return@launch
+                    }
+
+                    Timber.tag("TogetherDebug")
+                        .d("online host reconnect attempt in ${retryDelayMs}ms (failure=$failure)")
+                    delay(retryDelayMs)
+                    retryDelayMs = (retryDelayMs * 2).coerceAtMost(30_000L)
+                }
             }
 
         togetherBroadcastJob =
@@ -368,8 +446,12 @@ internal fun MusicService.joinTogether(
         togetherLastAppliedQueueHash = null
 
         togetherClientEventsJob?.cancel()
+        val collectorDeathHandler =
+            kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
+                timber.log.Timber.tag("TogetherDebug").w(t, "client events collector died")
+            }
         togetherClientEventsJob =
-            ioScope.launch(SilentHandler) {
+            ioScope.launch(collectorDeathHandler) {
                 client.events.collect { event ->
                     when (event) {
                         is moe.rukamori.archivetune.together.TogetherClientEvent.Welcome -> {
@@ -428,6 +510,7 @@ internal fun MusicService.joinTogether(
                             if (togetherAuthorityParticipantId == togetherSelfParticipantId &&
                                 joined?.roomState?.settings?.allowGuestsToControlPlayback == true
                             ) {
+                                togetherCoordinator.noteRemoteAction(event.request.participantId)
                                 applyHostControl(event.request.action)
                             }
                         }
@@ -438,6 +521,7 @@ internal fun MusicService.joinTogether(
                             if (togetherAuthorityParticipantId == togetherSelfParticipantId &&
                                 joined?.roomState?.settings?.allowGuestsToAddTracks == true
                             ) {
+                                togetherCoordinator.noteRemoteAction(event.request.participantId)
                                 applyHostAddTrack(event.request.track, event.request.mode)
                             }
                         }
@@ -624,8 +708,12 @@ internal fun MusicService.joinTogetherOnline(
         togetherLastAppliedQueueHash = null
 
         togetherClientEventsJob?.cancel()
+        val collectorDeathHandler =
+            kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
+                timber.log.Timber.tag("TogetherDebug").w(t, "client events collector died")
+            }
         togetherClientEventsJob =
-            ioScope.launch(SilentHandler) {
+            ioScope.launch(collectorDeathHandler) {
                 client.events.collect { event ->
                     when (event) {
                         is moe.rukamori.archivetune.together.TogetherClientEvent.Welcome -> {
@@ -658,6 +746,8 @@ internal fun MusicService.joinTogetherOnline(
                                             shuffleEnabled = false,
                                             sentAtElapsedRealtimeMs = android.os.SystemClock.elapsedRealtime(),
                                         )
+                                    timber.log.Timber.tag("TogetherDebug")
+                                        .d("welcomeInitial: emitting Joined(isPlaying=false, queue=0) for session=${resolved.sessionId}")
                                     togetherSessionState.value =
                                         moe.rukamori.archivetune.together.TogetherSessionState.Joined(
                                             role = moe.rukamori.archivetune.together.TogetherRole.Guest,
@@ -671,7 +761,14 @@ internal fun MusicService.joinTogetherOnline(
                         }
 
                         is moe.rukamori.archivetune.together.TogetherClientEvent.RoomState -> {
-                            applyRemoteRoomState(event.state)
+                            try {
+                                applyRemoteRoomState(event.state)
+                            } catch (t: kotlinx.coroutines.CancellationException) {
+                                throw t
+                            } catch (t: Throwable) {
+                                // Never let a single event kill the collector silently.
+                                Timber.tag("TogetherDebug").w(t, "applyRemoteRoomState failed")
+                            }
                         }
 
                         is moe.rukamori.archivetune.together.TogetherClientEvent.HostTransferred -> {
@@ -684,6 +781,7 @@ internal fun MusicService.joinTogetherOnline(
                             if (togetherAuthorityParticipantId == togetherSelfParticipantId &&
                                 joined?.roomState?.settings?.allowGuestsToControlPlayback == true
                             ) {
+                                togetherCoordinator.noteRemoteAction(event.request.participantId)
                                 applyHostControl(event.request.action)
                             }
                         }
@@ -694,6 +792,7 @@ internal fun MusicService.joinTogetherOnline(
                             if (togetherAuthorityParticipantId == togetherSelfParticipantId &&
                                 joined?.roomState?.settings?.allowGuestsToAddTracks == true
                             ) {
+                                togetherCoordinator.noteRemoteAction(event.request.participantId)
                                 applyHostAddTrack(event.request.track, event.request.mode)
                             }
                         }
@@ -969,12 +1068,14 @@ internal suspend fun MusicService.handleTogetherHostEvent(
         is moe.rukamori.archivetune.together.TogetherServerEvent.ControlRequested -> {
             val settings = currentSettings()
             if (!settings.allowGuestsToControlPlayback) return
+            togetherCoordinator.noteRemoteAction(event.request.participantId)
             applyHostControl(event.request.action)
         }
 
         is moe.rukamori.archivetune.together.TogetherServerEvent.AddTrackRequested -> {
             val settings = currentSettings()
             if (!settings.allowGuestsToAddTracks) return
+            togetherCoordinator.noteRemoteAction(event.request.participantId)
             applyHostAddTrack(event.request.track, event.request.mode)
         }
 

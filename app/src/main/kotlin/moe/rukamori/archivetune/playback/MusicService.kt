@@ -1491,7 +1491,9 @@ class MusicService :
 
     override fun releasePlayer() = playerEngineHolder.releasePlayer()
     override fun releaseAllCacheListeners() = this.unregisterAllCacheListeners()
-    override fun cancelScopeJob() = scopeJob.cancel()
+    override fun cancelScopeJob() {
+        scopeJob.cancel()
+    }
     override fun isTogetherHostSessionActive(): Boolean = configCollector.isTogetherHostSessionActive()
     override fun isTogetherSessionIdle(): Boolean = configCollector.isTogetherSessionIdle()
     override fun resetTogetherSessionState() = configCollector.resetTogetherSessionState()

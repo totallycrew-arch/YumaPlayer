@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import moe.rukamori.archivetune.utils.reportException
+import timber.log.Timber
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -80,6 +81,14 @@ class TogetherOnlineHost(
     private var hostParticipantId: String? = null
     private var authorityParticipantId: String? = null
 
+    /**
+     * True while [disconnect] is tearing the socket down on purpose. Intentional closes must not
+     * surface as errors: doing so used to re-enter the service's teardown, cancel this coroutine
+     * again, and mask the original failure as "StandaloneCoroutine was cancelled".
+     */
+    @Volatile
+    private var closing = false
+
     private val clientId = clientId.trim().ifBlank { UUID.randomUUID().toString() }.take(64)
     private val normalizedBearerToken: String? = bearerToken?.trim()?.takeIf { it.isNotBlank() }
 
@@ -97,8 +106,17 @@ class TogetherOnlineHost(
 
     var onEvent: ((TogetherServerEvent) -> Unit)? = null
 
-    suspend fun connect(wsUrl: String) {
+    /**
+     * Connects (or reconnects) the host socket and runs it until the session ends.
+     *
+     * Returns the failure that prevented the socket from ever being established, or null when a
+     * session was established and later ended (either via [disconnect] or the socket dropping).
+     * Connection lifecycle problems are never reported through [onEvent] — the caller owns the
+     * reconnect policy, and only protocol-level failures (e.g. a relay `ServerError`) surface there.
+     */
+    suspend fun connect(wsUrl: String): Throwable? {
         disconnect()
+        closing = false
         hostParticipantId = null
         authorityParticipantId = null
         guests.clear()
@@ -110,7 +128,7 @@ class TogetherOnlineHost(
         val token = normalizedBearerToken
         if (token == null) {
             onEvent?.invoke(TogetherServerEvent.Error("Together token is missing"))
-            return
+            return null
         }
 
         var lastError: Throwable? = null
@@ -134,13 +152,17 @@ class TogetherOnlineHost(
                     send(TogetherJson.json.encodeToString(TogetherMessage.serializer(), hello))
                     runLoop(this, candidate)
                 }
-                return
+                return null
+            } catch (t: CancellationException) {
+                // An intentional cancel (teardown, scope shutdown) is not a connection failure.
+                throw t
             } catch (t: Throwable) {
                 lastError = t
+                Timber.tag("TogetherDebug").w(t, "online host connect attempt failed for $candidate")
             }
         }
 
-        onEvent?.invoke(TogetherServerEvent.Error(connectionFailureMessage(lastError), lastError))
+        return lastError
     }
 
     private fun alternateWebSocketSchemeOrNull(url: String): String? {
@@ -152,7 +174,7 @@ class TogetherOnlineHost(
         }
     }
 
-    private fun connectionFailureMessage(t: Throwable?): String {
+    internal fun connectionFailureMessage(t: Throwable?): String {
         val root = generateSequence(t) { it.cause }.lastOrNull()
         val raw = root?.message?.trim().orEmpty()
         val reason =
@@ -193,6 +215,7 @@ class TogetherOnlineHost(
     }
 
     suspend fun disconnect() {
+        closing = true
         loopJob?.cancel()
         loopJob?.cancelAndJoin()
         loopJob = null
@@ -377,7 +400,8 @@ class TogetherOnlineHost(
                         val message =
                             runCatching { TogetherJson.json.decodeFromString(TogetherMessage.serializer(), text) }
                                 .getOrElse {
-                                    onEvent?.invoke(TogetherServerEvent.Error("Failed to decode message", it))
+                                    // A single bad frame must not tear the whole session down.
+                                    Timber.tag("TogetherDebug").w(it, "online host dropped undecodable message")
                                     continue
                                 }
 
@@ -462,15 +486,23 @@ class TogetherOnlineHost(
                             }
                         }
                     }
+                } catch (t: CancellationException) {
+                    throw t
                 } catch (t: Throwable) {
-                    onEvent?.invoke(TogetherServerEvent.Error("Connection loop failed", t))
+                    // End the loop quietly: connect() returns to the service-side reconnect loop,
+                    // which decides whether to retry. Emitting an Error here used to trigger
+                    // stopTogetherInternal(), which cancelled this coroutine again and masked the
+                    // real cause as "Connection failed: StandaloneCoroutine was cancelled".
+                    Timber.tag("TogetherDebug").w(t, "online host connection loop failed")
                 } finally {
                     hostParticipantId = null
                     authorityParticipantId = null
                     guests.clear()
                     lastParticipants = emptyList()
                     runCatching { session.close(CloseReason(CloseReason.Codes.NORMAL, "Disconnected")) }
-                    onEvent?.invoke(TogetherServerEvent.Error("Disconnected", null))
+                    if (!closing) {
+                        Timber.tag("TogetherDebug").d("online host socket ended unexpectedly, reconnect loop will retry")
+                    }
                 }
             }
         loopJob?.join()

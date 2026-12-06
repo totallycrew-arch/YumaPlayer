@@ -26,6 +26,10 @@ import moe.rukamori.archivetune.together.TogetherRoomState
 import moe.rukamori.archivetune.together.TogetherSessionState
 import moe.rukamori.archivetune.together.TogetherTrack
 import moe.rukamori.archivetune.utils.md5
+// How long a guest's control request keeps attribution in the broadcast room state.
+// Covers apply → next broadcast (BroadcastIntervalMs = 500ms) with margin, while
+// limiting misattribution if the host acts right after a guest.
+private const val RemoteActionActorWindowMs = 2_000L
 
 internal class ServiceTogetherCoordinator(
     private val configCollector: ServiceConfigCollector,
@@ -42,6 +46,30 @@ internal class ServiceTogetherCoordinator(
         var queueTitle: String?
         fun getPendingGuestControl(): TogetherPendingGuestControl?
         fun clearPendingGuestControl()
+    }
+
+    @Volatile
+    private var pendingActionActorId: String = ""
+
+    @Volatile
+    private var pendingActionAtElapsedMs: Long = 0L
+
+    /**
+     * Records who triggered the most recent remote-originated playback change (a guest's
+     * control request) so the activity log can name them instead of always blaming the host.
+     * [buildTogetherRoomState] attributes changes to this id while it is fresh.
+     */
+    fun noteRemoteAction(actorId: String) {
+        pendingActionActorId = actorId
+        pendingActionAtElapsedMs = SystemClock.elapsedRealtime()
+    }
+
+    private fun resolveActionActor(hostId: String): String {
+        val actorId = pendingActionActorId
+        val fresh =
+            actorId.isNotBlank() &&
+                SystemClock.elapsedRealtime() - pendingActionAtElapsedMs <= RemoteActionActorWindowMs
+        return if (fresh) actorId else hostId
     }
 
     suspend fun applyHostControl(action: ControlAction) {
@@ -165,6 +193,7 @@ internal class ServiceTogetherCoordinator(
                 repeatMode = player.repeatMode,
                 shuffleEnabled = player.shuffleModeEnabled,
                 sentAtElapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                lastActorId = resolveActionActor(hostId),
             )
         }
 
@@ -199,12 +228,16 @@ internal class ServiceTogetherCoordinator(
         }
 
         val sentAt = state.sentAtElapsedRealtimeMs
-        if (TogetherPlaybackSync.isStaleRoomState(
+        val lastAppliedSentAt = configCollector.togetherLastAppliedRoomStateSentAtElapsedMs
+        val stale =
+            TogetherPlaybackSync.isStaleRoomState(
                 sentAtElapsedRealtimeMs = sentAt,
-                lastAppliedSentAtElapsedRealtimeMs = configCollector.togetherLastAppliedRoomStateSentAtElapsedMs,
+                lastAppliedSentAtElapsedRealtimeMs = lastAppliedSentAt,
                 force = force,
             )
-        ) {
+        // NOTE: do not read player state here — this runs on the caller's
+        // (often IO) thread and Media3 throws on off-thread player access.
+        if (stale) {
             return
         }
 
@@ -296,7 +329,6 @@ internal class ServiceTogetherCoordinator(
                 }
                 configCollector.togetherLastRemoteAppliedPlayWhenReady = state.isPlaying
                 configCollector.togetherLastAppliedRoomStateSentAtElapsedMs = sentAt
-
                 configCollector.togetherSessionState.value =
                     TogetherSessionState.Joined(
                         role = TogetherRole.Guest,

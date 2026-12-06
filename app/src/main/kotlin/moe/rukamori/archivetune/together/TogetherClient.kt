@@ -180,11 +180,15 @@ class TogetherClient(
                         runLoop(this, joinInfo.sessionId)
                     }
                     return@launch
+                } catch (t: CancellationException) {
+                    // Intentional cancel (teardown/rejoin) is not a connection failure.
+                    throw t
                 } catch (t: Throwable) {
                     lastError = t
                 }
             }
 
+            Timber.tag("TogetherDebug").w(lastError, "client connect failed for all candidates")
             _events.tryEmit(TogetherClientEvent.Error(connectionFailureMessage(lastError), lastError))
             _state.value = TogetherClientState.Idle
         }
@@ -227,11 +231,15 @@ class TogetherClient(
                         runLoop(this, sessionId)
                     }
                     return@launch
+                } catch (t: CancellationException) {
+                    // Intentional cancel (teardown/rejoin) is not a connection failure.
+                    throw t
                 } catch (t: Throwable) {
                     lastError = t
                 }
             }
 
+            Timber.tag("TogetherDebug").w(lastError, "client connect failed for all candidates")
             _events.tryEmit(TogetherClientEvent.Error(connectionFailureMessage(lastError), lastError))
             _state.value = TogetherClientState.Idle
         }
@@ -418,6 +426,9 @@ class TogetherClient(
                             is RoomStateMessage -> {
                                 if (message.state.sessionId == sessionId) {
                                     _events.tryEmit(TogetherClientEvent.RoomState(message.state))
+                                } else {
+                                    Timber.tag("TogetherDebug")
+                                        .d("client recv room_state DROPPED: ${message.state.sessionId} != $sessionId")
                                 }
                             }
 
@@ -489,9 +500,14 @@ class TogetherClient(
                             }
                         }
                     }
+                } catch (t: CancellationException) {
+                    Timber.tag("TogetherDebug").d("client runLoop cancelled (intentional teardown)")
+                    throw t
                 } catch (t: Throwable) {
+                    Timber.tag("TogetherDebug").w(t, "client connection loop failed")
                     _events.tryEmit(TogetherClientEvent.Error("Connection loop failed", t))
                 } finally {
+                    Timber.tag("TogetherDebug").d("client runLoop ended")
                     _events.tryEmit(TogetherClientEvent.Disconnected)
                     _state.value = TogetherClientState.Idle
                 }

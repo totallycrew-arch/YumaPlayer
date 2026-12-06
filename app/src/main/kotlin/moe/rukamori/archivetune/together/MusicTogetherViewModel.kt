@@ -76,7 +76,6 @@ data class MusicTogetherUiModel(
     val participants: MusicTogetherParticipantUiModels,
     val activityLog: MusicTogetherActivityLogUiModels,
     val onlineServers: List<String> = emptyList(),
-    val onlineServersRaw: String = "",
 )
 
 @Immutable
@@ -89,11 +88,6 @@ sealed interface MusicTogetherDialogUiState {
 
     data class Port(
         val initialValue: String,
-    ) : MusicTogetherDialogUiState
-
-    data class OnlineServers(
-        val value: String,
-        val error: String? = null,
     ) : MusicTogetherDialogUiState
 
     data class OnlineServer(
@@ -393,51 +387,6 @@ class MusicTogetherViewModel
             }
         }
 
-        fun openOnlineServersDialog() {
-            val model = successModel() ?: return
-            dialog.value =
-                MusicTogetherDialogUiState.OnlineServers(
-                    value = model.onlineServersRaw,
-                    error = null,
-                )
-        }
-
-        fun updateOnlineServersInput(value: String) {
-            val current = dialog.value as? MusicTogetherDialogUiState.OnlineServers ?: return
-            dialog.value = current.copy(value = value, error = null)
-        }
-
-        fun submitOnlineServers() {
-            val current = dialog.value as? MusicTogetherDialogUiState.OnlineServers ?: return
-            val trimmed = current.value.trim()
-            if (trimmed.isEmpty()) {
-                dialog.value = MusicTogetherDialogUiState.None
-                viewModelScope.launch(Dispatchers.IO) {
-                    updatePreferences.setOnlineServers("")
-                }
-                return
-            }
-            val lines =
-                current.value
-                    .lineSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                    .toList()
-            val allValid = lines.all { TogetherOnlineEndpoint.normalizeHttpUrlOrNull(it) != null }
-            if (!allValid) {
-                dialog.value =
-                    current.copy(
-                        error = context.getString(R.string.together_online_servers_invalid_url),
-                    )
-                return
-            }
-            val normalized = TogetherOnlineEndpoint.parseServerUrls(current.value).joinToString("\n")
-            dialog.value = MusicTogetherDialogUiState.None
-            viewModelScope.launch(Dispatchers.IO) {
-                updatePreferences.setOnlineServers(normalized)
-            }
-        }
-
         fun openOnlineServerDialog() {
             val model = successModel() ?: return
             dialog.value =
@@ -464,8 +413,8 @@ class MusicTogetherViewModel
         fun openJoinDialog() {
             val model = successModel() ?: return
             if (model.join.disabled || model.join.joining || model.join.joined || model.join.waitingApproval) return
-            if (model.join.onlineMode && model.onlineServers.isEmpty()) {
-                openMissingOnlineServerDialog(model)
+            if (model.join.onlineMode && !hasOnlineServerConfigured(model)) {
+                openOnlineServerDialog()
                 return
             }
             dialog.value =
@@ -478,8 +427,8 @@ class MusicTogetherViewModel
 
         fun submitJoinInput(value: String) {
             val model = successModel() ?: return
-            if (model.join.onlineMode && model.onlineServers.isEmpty()) {
-                openMissingOnlineServerDialog(model)
+            if (model.join.onlineMode && !hasOnlineServerConfigured(model)) {
+                openOnlineServerDialog()
                 return
             }
             val trimmed = value.trim()
@@ -532,8 +481,8 @@ class MusicTogetherViewModel
         fun startSession() {
             val model = successModel() ?: return
             if (!model.host.startEnabled) return
-            if (model.host.onlineMode && model.onlineServers.isEmpty()) {
-                openMissingOnlineServerDialog(model)
+            if (model.host.onlineMode && !hasOnlineServerConfigured(model)) {
+                openOnlineServerDialog()
                 return
             }
             sessionActions.startSession(
@@ -609,13 +558,9 @@ class MusicTogetherViewModel
             sessionActions.banParticipant(participantId)
         }
 
-        private fun openMissingOnlineServerDialog(model: MusicTogetherUiModel) {
-            dialog.value =
-                MusicTogetherDialogUiState.OnlineServers(
-                    value = model.onlineServersRaw,
-                    error = context.getString(R.string.together_online_server_required),
-                )
-        }
+        /** The single Online server URL (or a legacy multi-server entry) must be set before going online. */
+        private fun hasOnlineServerConfigured(model: MusicTogetherUiModel): Boolean =
+            model.onlineConfig.serverUrl.isNotBlank() || model.onlineServers.isNotEmpty()
 
         private fun successModel(): MusicTogetherUiModel? = (state.value as? MusicTogetherScreenState.Success)?.model
 
@@ -801,7 +746,6 @@ class MusicTogetherViewModel
                 participants = participantModels,
                 activityLog = log,
                 onlineServers = TogetherOnlineEndpoint.parseServerUrls(preferences.onlineServersRaw),
-                onlineServersRaw = preferences.onlineServersRaw,
             )
         }
 
@@ -927,7 +871,7 @@ class MusicTogetherViewModel
                 )
             }
 
-            val actor = current.actorName(current.hostId)
+            val actor = current.actorName(current.lastActorId.ifBlank { current.hostId })
             if (previous.isPlaying != current.isPlaying) {
                 addLog(
                     iconResId = if (current.isPlaying) R.drawable.play else R.drawable.pause,
