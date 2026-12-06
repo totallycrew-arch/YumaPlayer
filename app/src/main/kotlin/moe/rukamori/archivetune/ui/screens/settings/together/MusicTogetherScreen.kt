@@ -114,6 +114,7 @@ import moe.rukamori.archivetune.together.MusicTogetherDialogUiState
 import moe.rukamori.archivetune.together.MusicTogetherEffect
 import moe.rukamori.archivetune.together.MusicTogetherHostUiModel
 import moe.rukamori.archivetune.together.MusicTogetherJoinUiModel
+import moe.rukamori.archivetune.together.MusicTogetherOnlineConfigUiModel
 import moe.rukamori.archivetune.together.MusicTogetherParticipantUiModel
 import moe.rukamori.archivetune.together.MusicTogetherParticipantUiModels
 import moe.rukamori.archivetune.together.MusicTogetherPlaybackUiModel
@@ -266,6 +267,7 @@ private fun MusicTogetherContent(
                         HostControlsCard(
                             host = model.host,
                             onlineServers = model.onlineServers,
+                            onlineConfig = model.onlineConfig,
                             viewModel = viewModel,
                         )
                     }
@@ -343,6 +345,7 @@ private fun MusicTogetherContent(
                     HostControlsCard(
                         host = model.host,
                         onlineServers = model.onlineServers,
+                        onlineConfig = model.onlineConfig,
                         viewModel = viewModel,
                     )
                 }
@@ -418,6 +421,15 @@ private fun MusicTogetherDialogs(
                 error = dialog.error,
                 onValueChange = viewModel::updateOnlineServersInput,
                 onConfirm = viewModel::submitOnlineServers,
+                onDismiss = viewModel::dismissDialog,
+            )
+        }
+
+        is MusicTogetherDialogUiState.OnlineServer -> {
+            OnlineServerDialog(
+                initialServerUrl = dialog.serverUrl,
+                initialToken = dialog.token,
+                onDone = viewModel::submitOnlineServer,
                 onDismiss = viewModel::dismissDialog,
             )
         }
@@ -705,6 +717,7 @@ private fun PlaybackCard(playback: MusicTogetherPlaybackUiModel) {
 private fun HostControlsCard(
     host: MusicTogetherHostUiModel,
     onlineServers: List<String>,
+    onlineConfig: MusicTogetherOnlineConfigUiModel,
     viewModel: MusicTogetherViewModel,
 ) {
     SectionCard(
@@ -728,7 +741,7 @@ private fun HostControlsCard(
                 onClick = { viewModel.setHostModeOnline(true) },
             )
         }
-        val rowCount = 5
+        val rowCount = if (host.onlineMode) 6 else 5
         var rowIndex = 0
         Column(verticalArrangement = Arrangement.spacedBy(SettingsDimensions.SegmentGap)) {
             SettingsRow(
@@ -739,16 +752,7 @@ private fun HostControlsCard(
                 position = yumaSegmentPosition(rowIndex++, rowCount),
                 onClick = viewModel::openDisplayNameDialog,
             )
-            if (!host.onlineMode) {
-                SettingsRow(
-                    iconResId = R.drawable.link,
-                    titleResId = R.string.together_port,
-                    subtitle = host.port.toString(),
-                    shape = segmentedSettingsItemShape(rowIndex, rowCount),
-                    position = yumaSegmentPosition(rowIndex++, rowCount),
-                    onClick = viewModel::openPortDialog,
-                )
-            } else {
+            if (host.onlineMode) {
                 SettingsRow(
                     iconResId = R.drawable.link,
                     titleResId = R.string.together_online_servers,
@@ -757,6 +761,24 @@ private fun HostControlsCard(
                     shape = segmentedSettingsItemShape(rowIndex, rowCount),
                     position = yumaSegmentPosition(rowIndex++, rowCount),
                     onClick = viewModel::openOnlineServersDialog,
+                )
+                SettingsRow(
+                    iconResId = R.drawable.website,
+                    titleResId = R.string.together_online_server,
+                    subtitle = onlineConfig.serverUrl.ifBlank { stringResource(R.string.together_online_server_unset) },
+                    subtitleMaxLines = 2,
+                    shape = segmentedSettingsItemShape(rowIndex, rowCount),
+                    position = yumaSegmentPosition(rowIndex++, rowCount),
+                    onClick = viewModel::openOnlineServerDialog,
+                )
+            } else {
+                SettingsRow(
+                    iconResId = R.drawable.link,
+                    titleResId = R.string.together_port,
+                    subtitle = host.port.toString(),
+                    shape = segmentedSettingsItemShape(rowIndex, rowCount),
+                    position = yumaSegmentPosition(rowIndex++, rowCount),
+                    onClick = viewModel::openPortDialog,
                 )
             }
             ToggleRow(

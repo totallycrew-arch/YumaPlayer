@@ -71,6 +71,14 @@ class UpdateMusicTogetherPreferencesUseCase
         suspend fun setOnlineServers(raw: String) {
             repository.setOnlineServers(raw)
         }
+
+        suspend fun setOnlineServerUrl(value: String) {
+            repository.setOnlineServerUrl(value)
+        }
+
+        suspend fun setOnlineToken(value: String) {
+            repository.setOnlineToken(value)
+        }
     }
 
 class MusicTogetherSessionActionsUseCase

@@ -8,11 +8,39 @@ package moe.rukamori.archivetune.together
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import kotlinx.coroutines.flow.first
+import androidx.datastore.preferences.core.edit
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import moe.rukamori.archivetune.BuildConfig
+import moe.rukamori.archivetune.constants.TogetherOnlineEndpointCacheKey
+import moe.rukamori.archivetune.constants.TogetherOnlineEndpointLastCheckedAtKey
+import moe.rukamori.archivetune.constants.TogetherOnlineServerUrlKey
 import moe.rukamori.archivetune.constants.TogetherOnlineServersKey
+import moe.rukamori.archivetune.constants.TogetherOnlineTokenKey
+import moe.rukamori.archivetune.utils.getAsync
 import java.net.URI
+import java.util.concurrent.TimeUnit
 
 object TogetherOnlineEndpoint {
+    private const val EndpointSourceUrl =
+        "https://raw.githubusercontent.com/MuwMx/YumaPlayer/refs/heads/dev/ArchiveTuneKoiverseServer.txt" // TODO: legacy server file not yet migrated; falls back to cached value if 404
+
+    private const val CacheTtlMs: Long = 6 * 60 * 60 * 1000L
+
+    private val httpClient =
+        HttpClient(OkHttp) {
+            engine {
+                config {
+                    connectTimeout(12, TimeUnit.SECONDS)
+                    readTimeout(12, TimeUnit.SECONDS)
+                    writeTimeout(12, TimeUnit.SECONDS)
+                    retryOnConnectionFailure(true)
+                }
+            }
+        }
+
     fun parseServerUrls(raw: String): List<String> =
         raw
             .split('\n', '\r', ',')
@@ -36,9 +64,106 @@ object TogetherOnlineEndpoint {
         return trimmed.trimEnd('/')
     }
 
+    /**
+     * Base URL entered by the user in Settings → Music Together → Online server.
+     * Returns null when unset or malformed so callers fall back to discovery.
+     */
+    suspend fun configuredBaseUrlOrNull(dataStore: DataStore<Preferences>): String? =
+        normalizeBaseUrlOrNull(dataStore.getAsync(TogetherOnlineServerUrlKey).orEmpty())
+
+    /**
+     * Access token for the online relay: the user-configured value wins, otherwise the
+     * build-time token from `local.properties` / CI secrets (`TOGETHER_BEARER_TOKEN`).
+     */
+    suspend fun bearerTokenOrNull(dataStore: DataStore<Preferences>): String? {
+        val configured = dataStore.getAsync(TogetherOnlineTokenKey)?.trim().orEmpty()
+        if (configured.isNotBlank()) return configured
+        return BuildConfig.TOGETHER_BEARER_TOKEN.trim().takeIf { it.isNotBlank() }
+    }
+
+    /** Accepts `http(s)://` as well as pasted `ws(s)://` values, normalizing to `http(s)://`. */
+    fun normalizeBaseUrlOrNull(raw: String): String? {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isBlank()) return null
+
+        val lowered = trimmed.lowercase()
+        val candidate =
+            when {
+                lowered.startsWith("wss://") -> "https://${trimmed.substring(6)}"
+                lowered.startsWith("ws://") -> "http://${trimmed.substring(5)}"
+                else -> trimmed
+            }
+
+        val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.trim()?.lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        if (uri.host?.trim().isNullOrBlank()) return null
+
+        return candidate
+    }
+
+    fun isValidServerUrl(raw: String): Boolean = normalizeBaseUrlOrNull(raw) != null
+
+    /**
+     * Resolution order for the relay base URL:
+     * 1. the user-configured server list (Settings → Music Together → Online servers),
+     * 2. the legacy single-server key from earlier builds,
+     * 3. the remote discovery file with a 6h cache, falling back to the cached value.
+     */
     suspend fun baseUrlOrNull(dataStore: DataStore<Preferences>): String? {
-        val raw = dataStore.data.first()[TogetherOnlineServersKey].orEmpty()
-        return parseServerUrls(raw).firstOrNull()
+        parseServerUrls(dataStore.getAsync(TogetherOnlineServersKey).orEmpty()).firstOrNull()?.let { return it }
+        configuredBaseUrlOrNull(dataStore)?.let { configured -> return configured }
+
+        val now = System.currentTimeMillis()
+        val cached = dataStore.getAsync(TogetherOnlineEndpointCacheKey)?.trim().orEmpty()
+        val lastCheckedAt = dataStore.getAsync(TogetherOnlineEndpointLastCheckedAtKey, 0L)
+
+        if (cached.isNotBlank() && now - lastCheckedAt < CacheTtlMs) return cached
+
+        val fetched = fetchEndpointFromSourceOrNull()
+        if (fetched != null) {
+            dataStore.edit { prefs ->
+                prefs[TogetherOnlineEndpointCacheKey] = fetched
+                prefs[TogetherOnlineEndpointLastCheckedAtKey] = now
+            }
+            return fetched
+        }
+
+        if (cached.isNotBlank()) {
+            dataStore.edit { prefs ->
+                prefs[TogetherOnlineEndpointLastCheckedAtKey] = now
+            }
+            return cached
+        }
+
+        dataStore.edit { prefs ->
+            prefs[TogetherOnlineEndpointLastCheckedAtKey] = now
+        }
+        return null
+    }
+
+    private suspend fun fetchEndpointFromSourceOrNull(): String? {
+        val text =
+            runCatching { httpClient.get(EndpointSourceUrl).bodyAsText() }
+                .getOrNull()
+                ?.trim()
+                .orEmpty()
+        if (text.isBlank()) return null
+
+        val candidate =
+            text
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotBlank() }
+                ?: return null
+
+        val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.trim()?.lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.trim().orEmpty()
+        if (host.isBlank()) return null
+
+        return candidate.trimEnd('/')
     }
 
     fun onlineWebSocketUrlOrNull(
@@ -87,10 +212,10 @@ object TogetherOnlineEndpoint {
     }
 
     private fun normalizeWebSocketUrl(
-        raw: String,
+        rawWsUrl: String,
         baseUrl: String,
     ): String? {
-        val trimmed = raw.trim()
+        val trimmed = rawWsUrl.trim()
         if (trimmed.isBlank()) return null
         if (trimmed.startsWith("ws://") || trimmed.startsWith("wss://")) return trimmed
         if (trimmed.startsWith("http://")) return "ws://${trimmed.removePrefix("http://")}"

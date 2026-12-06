@@ -795,7 +795,9 @@ class MusicService :
                 .setSeekForwardIncrementMs(5000)
                 .build()
                 .apply {
-                    addAnalyticsListener(PlaybackStatsListener(false, playerListeners))
+                    addAnalyticsListener(
+                        CrashSafePlaybackStatsListener(PlaybackStatsListener(false, playerListeners)),
+                    )
                     addListener(playerListeners.audioEffectPlayerListener)
                     setOffloadEnabled(false)
                 }

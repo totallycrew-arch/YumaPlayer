@@ -18,6 +18,8 @@ import io.ktor.websocket.WebSocketSession
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import io.ktor.websocket.send
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -118,7 +121,16 @@ class TogetherClient(
             }
         }
 
-    private val scope = CoroutineScope(externalScope.coroutineContext + SupervisorJob())
+    private val scope =
+        CoroutineScope(
+            externalScope.coroutineContext +
+                SupervisorJob() +
+                CoroutineExceptionHandler { _, throwable ->
+                    // YUMA_RULES §1.2: never let a together socket failure reach the
+                    // default uncaught-exception handler (it would kill the process).
+                    Timber.tag("Together").w(throwable, "together client coroutine failed")
+                },
+        )
 
     private val _state = MutableStateFlow<TogetherClientState>(TogetherClientState.Idle)
     val state = _state.asStateFlow()
@@ -284,17 +296,38 @@ class TogetherClient(
         _state.value = TogetherClientState.Idle
     }
 
+    /**
+     * Sends [build]'s frame on the socket.
+     *
+     * Ktor's okhttp engine closes its outgoing channel with the original socket failure, so once the
+     * connection dies every subsequent `send` rethrows that failure (e.g. the `EOFException` raised
+     * while reading a frame header). These launches run on a supervisor scope with no handler of
+     * their own, so an unguarded `send` would otherwise reach the process-wide uncaught exception
+     * handler and take the app down. A dead socket is already reported through [runLoop]; here it is
+     * only logged.
+     */
+    private fun sendMessage(build: () -> String) {
+        scope.launch {
+            val target = session ?: return@launch
+            try {
+                target.send(build())
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                Timber.tag("Together").w(t, "failed to send together message")
+            }
+        }
+    }
+
     fun requestControl(
         sessionId: String,
         action: ControlAction,
     ) {
         val pid = selfParticipantId ?: return
-        scope.launch {
-            session?.send(
-                TogetherJson.json.encodeToString(
-                    TogetherMessage.serializer(),
-                    ControlRequest(sessionId = sessionId, participantId = pid, action = action),
-                ),
+        sendMessage {
+            TogetherJson.json.encodeToString(
+                TogetherMessage.serializer(),
+                ControlRequest(sessionId = sessionId, participantId = pid, action = action),
             )
         }
     }
@@ -305,23 +338,19 @@ class TogetherClient(
         mode: AddTrackMode,
     ) {
         val pid = selfParticipantId ?: return
-        scope.launch {
-            session?.send(
-                TogetherJson.json.encodeToString(
-                    TogetherMessage.serializer(),
-                    AddTrackRequest(sessionId = sessionId, participantId = pid, track = track, mode = mode),
-                ),
+        sendMessage {
+            TogetherJson.json.encodeToString(
+                TogetherMessage.serializer(),
+                AddTrackRequest(sessionId = sessionId, participantId = pid, track = track, mode = mode),
             )
         }
     }
 
     fun sendRoomState(state: TogetherRoomState) {
-        scope.launch {
-            session?.send(
-                TogetherJson.json.encodeToString(
-                    TogetherMessage.serializer(),
-                    RoomStateMessage(state),
-                ),
+        sendMessage {
+            TogetherJson.json.encodeToString(
+                TogetherMessage.serializer(),
+                RoomStateMessage(state),
             )
         }
     }
@@ -330,12 +359,10 @@ class TogetherClient(
         sessionId: String,
         participantId: String,
     ) {
-        scope.launch {
-            session?.send(
-                TogetherJson.json.encodeToString(
-                    TogetherMessage.serializer(),
-                    HostTransfer(sessionId = sessionId, participantId = participantId),
-                ),
+        sendMessage {
+            TogetherJson.json.encodeToString(
+                TogetherMessage.serializer(),
+                HostTransfer(sessionId = sessionId, participantId = participantId),
             )
         }
     }
@@ -345,15 +372,13 @@ class TogetherClient(
         pingId: Long,
         clientElapsedRealtimeMs: Long,
     ) {
-        scope.launch {
-            session?.send(
-                TogetherJson.json.encodeToString(
-                    TogetherMessage.serializer(),
-                    HeartbeatPing(
-                        sessionId = sessionId,
-                        pingId = pingId,
-                        clientElapsedRealtimeMs = clientElapsedRealtimeMs,
-                    ),
+        sendMessage {
+            TogetherJson.json.encodeToString(
+                TogetherMessage.serializer(),
+                HeartbeatPing(
+                    sessionId = sessionId,
+                    pingId = pingId,
+                    clientElapsedRealtimeMs = clientElapsedRealtimeMs,
                 ),
             )
         }

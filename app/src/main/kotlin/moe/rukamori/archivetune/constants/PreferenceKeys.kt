@@ -213,6 +213,8 @@ val TogetherRequireHostApprovalToJoinKey = booleanPreferencesKey("together_requi
 val TogetherLastJoinLinkKey = stringPreferencesKey("together_last_join_link")
 val TogetherWelcomeShownKey = booleanPreferencesKey("together_welcome_shown")
 val TogetherOnlineServersKey = stringPreferencesKey("togetherOnlineServers")
+val TogetherOnlineServerUrlKey = stringPreferencesKey("together_online_server_url")
+val TogetherOnlineTokenKey = stringPreferencesKey("together_online_token")
 
 // ListenBrainz scrobbling
 val ListenBrainzEnabledKey = booleanPreferencesKey("listenbrainz_enabled")
