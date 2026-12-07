@@ -7,10 +7,11 @@
  * SpotifyMatchEntity table (LocalStorage instead of Room).
  */
 import { pick } from "./scorer.js";
+import { buildSearchAttempts } from "./searchquery.js";
 
 const CACHE_KEY = "yuma-together:match-cache";
 const CACHE_MAX_ENTRIES = 400;
-const SEARCH_LIMIT = 10;
+const SEARCH_LIMIT = 20;
 
 function loadCache() {
   try {
@@ -34,14 +35,6 @@ function saveCache(cache) {
   Spicetify.LocalStorage.set(CACHE_KEY, JSON.stringify(cache));
 }
 
-function buildQuery(track) {
-  const title = track.title.trim();
-  const artists = (track.artists ?? []).filter(Boolean);
-  if (artists.length === 0) return title;
-  const artistTerms = artists.map((artist) => `artist:"${artist.replace(/"/g, "")}"`).join(" ");
-  return `track:"${title.replace(/"/g, "")}" ${artistTerms}`;
-}
-
 async function searchSpotify(query) {
   const url =
     "https://api.spotify.com/v1/search?type=track&limit=" +
@@ -49,7 +42,23 @@ async function searchSpotify(query) {
     "&q=" +
     encodeURIComponent(query);
   const response = await Spicetify.CosmosAsync.get(url);
-  return response?.tracks?.items ?? [];
+  if (!response || typeof response !== "object") {
+    throw new Error("Empty response from Spotify search");
+  }
+  // The Cosmos proxy maps non-2xx to {code, error} and the Web API errors
+  // as {error:{status,message}} — either must surface, never read as an
+  // empty result set (that is how auth failures hid as "no results").
+  const status = typeof response.code === "number" ? response.code : response.error?.status;
+  if (status) {
+    const detail = typeof response.error === "string" ? response.error : response.error?.message;
+    console.error("[yuma-together] search error response", response);
+    throw new Error(`Spotify search failed (HTTP ${status}${detail ? ` ${detail}` : ""})`);
+  }
+  if (!Array.isArray(response.tracks?.items)) {
+    console.error("[yuma-together] unexpected search response", Object.keys(response));
+    throw new Error("Malformed response from Spotify search");
+  }
+  return response.tracks.items;
 }
 
 /**
@@ -68,18 +77,36 @@ export async function resolveTrack(track) {
     throw new Error(`No duration for "${track.title}" — cannot verify a match`);
   }
 
-  const query = { artist: (track.artists ?? []).join(", "), title: track.title, durationMs };
-  let candidates = await searchSpotify(buildQuery(track));
-  if (candidates.length === 0) {
-    // Structured query can miss (odd metadata): retry with plain text.
-    candidates = await searchSpotify(`${track.title} ${(track.artists ?? []).join(" ")}`.trim());
+  const attempts = buildSearchAttempts(track);
+  if (attempts.length === 0) {
+    throw new Error(`Track ${track.id} has neither title nor artists — nothing to search`);
   }
-  if (candidates.length === 0) throw new Error(`No Spotify results for "${track.title}"`);
 
-  const decision = pick(query, candidates);
-  if (!decision.accepted) throw new Error(`No safe match for "${track.title}" (${decision.reason})`);
+  const query = { artist: (track.artists ?? []).join(", "), title: track.title, durationMs };
+  let sawCandidates = false;
+  let lastReason = "";
+  let lastAttempt = "";
 
-  cache[track.id] = decision.accepted.uri;
-  saveCache(cache);
-  return { uri: decision.accepted.uri, cached: false, source: "search" };
+  // Try each query until the scorer accepts a candidate (mirrors the
+  // Kotlin resolver's attempt loop): an empty result moves on, a rejected
+  // result set does too — only an accepted match ends the loop.
+  for (const attempt of attempts) {
+    lastAttempt = attempt;
+    const candidates = await searchSpotify(attempt);
+    console.log(`[yuma-together] search "${attempt}" -> ${candidates.length} candidates`);
+    if (candidates.length === 0) continue;
+    sawCandidates = true;
+    const decision = pick(query, candidates);
+    if (decision.accepted) {
+      cache[track.id] = decision.accepted.uri;
+      saveCache(cache);
+      return { uri: decision.accepted.uri, cached: false, source: "search" };
+    }
+    lastReason = decision.reason;
+  }
+
+  if (!sawCandidates) {
+    throw new Error(`No Spotify results for "${track.title}" — tried "${lastAttempt}"`);
+  }
+  throw new Error(`No safe match for "${track.title}" (${lastReason})`);
 }
