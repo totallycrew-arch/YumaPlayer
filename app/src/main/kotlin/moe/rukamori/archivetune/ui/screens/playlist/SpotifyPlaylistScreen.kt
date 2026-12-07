@@ -74,6 +74,9 @@ import moe.rukamori.archivetune.extensions.togglePlayPause
 import moe.rukamori.archivetune.models.MediaMetadata
 import moe.rukamori.archivetune.playlistcopy.PlaylistCopySource
 import moe.rukamori.archivetune.spotify.SpotifyMapper
+import moe.rukamori.archivetune.spotify.SpotifyPlaybackResolver
+import moe.rukamori.archivetune.spotify.auth.SpotifyAuthManager
+import moe.rukamori.archivetune.spotify.SpotifyPlaceholders
 import moe.rukamori.archivetune.spotify.spotifyAwareQueue
 import moe.rukamori.archivetune.spotify.sync.SpotifyLibraryMutations
 import moe.rukamori.archivetune.spotify.toPlaceholderId
@@ -200,6 +203,7 @@ fun SpotifyPlaylistScreen(
         if (queueTracks.isEmpty()) return
         val startId = queueTracks[startIndex.coerceIn(queueTracks.indices)].toPlaceholderId() ?: return
         val items = queueTracks.mapNotNull { it.toPlaceholderMetadata() }
+        SpotifyPlaceholders.register(items)
         val queueStart = items.indexOfFirst { it.id == startId }.takeIf { it >= 0 } ?: return
 
         val requestToken = playerConnection?.beginPlayQueueRequest() ?: return
