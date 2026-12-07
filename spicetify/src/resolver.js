@@ -8,10 +8,15 @@
  */
 import { pick } from "./scorer.js";
 import { buildSearchAttempts } from "./searchquery.js";
+import { createRateLimiter } from "./ratelimit.js";
 
 const CACHE_KEY = "yuma-together:match-cache";
 const CACHE_MAX_ENTRIES = 400;
 const SEARCH_LIMIT = 20;
+const RATE_LIMIT_RETRIES = 2;
+
+const limiter = createRateLimiter();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function loadCache() {
   try {
@@ -52,7 +57,9 @@ async function searchSpotify(query) {
   if (status) {
     const detail = typeof response.error === "string" ? response.error : response.error?.message;
     console.error("[yuma-together] search error response", response);
-    throw new Error(`Spotify search failed (HTTP ${status}${detail ? ` ${detail}` : ""})`);
+    const error = new Error(`Spotify search failed (HTTP ${status}${detail ? ` ${detail}` : ""})`);
+    error.status = status;
+    throw error;
   }
   if (!Array.isArray(response.tracks?.items)) {
     console.error("[yuma-together] unexpected search response", Object.keys(response));
@@ -62,12 +69,40 @@ async function searchSpotify(query) {
 }
 
 /**
+ * Run one search through the global rate limiter: waits out pacing and any
+ * active cooldown, and on429 cools down (visible to the user) and retries
+ * the same query a bounded number of times before surfacing the failure.
+ * @param {string} query
+ * @param {(kind: string, text: string) => void} notify
+ * @returns {Promise<object[]>}
+ */
+async function pacedSearch(query, notify) {
+  let rateLimitRetries = 0;
+  for (;;) {
+    const delay = limiter.delayFor(Date.now());
+    if (delay > 0) await sleep(delay);
+    limiter.markStarted(Date.now());
+    try {
+      const items = await searchSpotify(query);
+      limiter.reset();
+      return items;
+    } catch (error) {
+      if (error.status !== 429 || rateLimitRetries >= RATE_LIMIT_RETRIES) throw error;
+      rateLimitRetries += 1;
+      const cooldownMs = limiter.penalize(Date.now());
+      notify("error", `Spotify rate limited — retrying in ${Math.round(cooldownMs / 1000)}s`);
+    }
+  }
+}
+
+/**
  * Resolve a room track to a Spotify uri.
  * @param {{id: string, title: string, artists: string[], durationSec: number}} track
+ * @param {(kind: string, text: string) => void} notify rate-limit cooldown channel
  * @returns {Promise<{uri: string, cached: boolean, source: string}>}
  * @throws {Error} typed, user-presentable failure reason — never silent
  */
-export async function resolveTrack(track) {
+export async function resolveTrack(track, notify) {
   const cache = loadCache();
   const cached = cache[track.id];
   if (cached) return { uri: cached, cached: true, source: "cache" };
@@ -92,7 +127,7 @@ export async function resolveTrack(track) {
   // result set does too — only an accepted match ends the loop.
   for (const attempt of attempts) {
     lastAttempt = attempt;
-    const candidates = await searchSpotify(attempt);
+    const candidates = await pacedSearch(attempt, notify);
     console.log(`[yuma-together] search "${attempt}" -> ${candidates.length} candidates`);
     if (candidates.length === 0) continue;
     sawCandidates = true;

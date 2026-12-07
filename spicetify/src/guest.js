@@ -138,7 +138,7 @@ export class GuestSession {
     const stillCurrent = () =>
       this.resolution.trackId === track.id && this.resolution.state === "pending";
     try {
-      const result = await resolveTrack(track);
+      const result = await resolveTrack(track, this.notify);
       // The room may have moved on while we searched: a newer resolution owns
       // the slot now — discard this result (resolveTrack already cached it).
       if (!stillCurrent()) return;
