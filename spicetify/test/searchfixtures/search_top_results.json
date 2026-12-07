@@ -1,0 +1,1011 @@
+{
+  "data": {
+    "searchV2": {
+      "__typename": "SearchResultV2",
+      "albumsV2": {
+        "totalCount": 192
+      },
+      "artists": {
+        "totalCount": 100
+      },
+      "audiobooks": {
+        "totalCount": 105
+      },
+      "authors": {
+        "totalCount": 0
+      },
+      "chipOrder": {
+        "items": [
+          {
+            "typeName": "TRACKS"
+          },
+          {
+            "typeName": "PLAYLISTS"
+          },
+          {
+            "typeName": "ALBUMS"
+          },
+          {
+            "typeName": "USERS"
+          },
+          {
+            "typeName": "AUDIOBOOKS"
+          },
+          {
+            "typeName": "ARTISTS"
+          },
+          {
+            "typeName": "GENRES"
+          }
+        ]
+      },
+      "episodes": {
+        "totalCount": 0
+      },
+      "genres": {
+        "totalCount": 5
+      },
+      "playlists": {
+        "totalCount": 203
+      },
+      "podcasts": {
+        "totalCount": 0
+      },
+      "query": "never gonna give you up",
+      "topResultsV2": {
+        "itemsV2": [
+          {
+            "__typename": "TopResultHit",
+            "item": {
+              "__typename": "TrackResponseWrapper",
+              "data": {
+                "__typename": "Track",
+                "albumOfTrack": {
+                  "coverArt": {
+                    "extractedColors": {
+                      "colorDark": {
+                        "hex": "#1080A0",
+                        "isFallback": false
+                      }
+                    },
+                    "sources": [
+                      {
+                        "height": 300,
+                        "url": "https://i.scdn.co/image/ab67616d00001e0215ebbedaacef61af244262a8",
+                        "width": 300
+                      },
+                      {
+                        "height": 64,
+                        "url": "https://i.scdn.co/image/ab67616d0000485115ebbedaacef61af244262a8",
+                        "width": 64
+                      },
+                      {
+                        "height": 640,
+                        "url": "https://i.scdn.co/image/ab67616d0000b27315ebbedaacef61af244262a8",
+                        "width": 640
+                      }
+                    ]
+                  },
+                  "id": "6eUW0wxWtzkFdaEFsTJto6",
+                  "name": "Whenever You Need Somebody",
+                  "uri": "spotify:album:6eUW0wxWtzkFdaEFsTJto6",
+                  "visualIdentity": {
+                    "squareCoverImage": {
+                      "__typename": "VisualIdentityImage",
+                      "extractedColorSet": {
+                        "encoreBaseSetTextColor": {
+                          "alpha": 255,
+                          "blue": 232,
+                          "green": 198,
+                          "red": 104
+                        },
+                        "highContrast": {
+                          "backgroundBase": {
+                            "alpha": 255,
+                            "blue": 119,
+                            "green": 89,
+                            "red": 0
+                          },
+                          "backgroundTintedBase": {
+                            "alpha": 255,
+                            "blue": 81,
+                            "green": 53,
+                            "red": 0
+                          },
+                          "textBase": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textBrightAccent": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textSubdued": {
+                            "alpha": 255,
+                            "blue": 251,
+                            "green": 217,
+                            "red": 125
+                          }
+                        },
+                        "higherContrast": {
+                          "backgroundBase": {
+                            "alpha": 255,
+                            "blue": 84,
+                            "green": 55,
+                            "red": 0
+                          },
+                          "backgroundTintedBase": {
+                            "alpha": 255,
+                            "blue": 121,
+                            "green": 90,
+                            "red": 42
+                          },
+                          "textBase": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textBrightAccent": {
+                            "alpha": 255,
+                            "blue": 96,
+                            "green": 215,
+                            "red": 30
+                          },
+                          "textSubdued": {
+                            "alpha": 255,
+                            "blue": 251,
+                            "green": 217,
+                            "red": 125
+                          }
+                        },
+                        "minContrast": {
+                          "backgroundBase": {
+                            "alpha": 255,
+                            "blue": 160,
+                            "green": 128,
+                            "red": 16
+                          },
+                          "backgroundTintedBase": {
+                            "alpha": 255,
+                            "blue": 129,
+                            "green": 98,
+                            "red": 0
+                          },
+                          "textBase": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textBrightAccent": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textSubdued": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "artists": {
+                  "items": [
+                    {
+                      "onPlatformReputationTrait": {
+                        "verification": {
+                          "aiPersona": null
+                        }
+                      },
+                      "profile": {
+                        "name": "Rick Astley"
+                      },
+                      "uri": "spotify:artist:0gxyHStUsqpMadRV0Di1Qt"
+                    }
+                  ]
+                },
+                "associationsV3": {
+                  "audioAssociations": {
+                    "totalCount": 0
+                  },
+                  "videoAssociations": {
+                    "totalCount": 0
+                  }
+                },
+                "contentRating": {
+                  "label": "NONE"
+                },
+                "duration": {
+                  "totalMilliseconds": 213573
+                },
+                "id": "4PTG3Z6ehGkBFwjybzWkR8",
+                "trackMediaType": "AUDIO",
+                "name": "Never Gonna Give You Up",
+                "playability": {
+                  "playable": true,
+                  "reason": "PLAYABLE"
+                },
+                "uri": "spotify:track:4PTG3Z6ehGkBFwjybzWkR8",
+                "visualIdentity": {
+                  "sixteenByNineCoverImage": null
+                }
+              }
+            },
+            "matchedFields": [
+              "LYRICS",
+              "NAME"
+            ]
+          },
+          {
+            "__typename": "TopResultHit",
+            "item": {
+              "__typename": "PlaylistResponseWrapper",
+              "data": {
+                "__typename": "Playlist",
+                "attributes": [],
+                "description": "NGGYU Remixes",
+                "format": "",
+                "images": {
+                  "items": [
+                    {
+                      "extractedColors": {
+                        "colorDark": {
+                          "hex": "#A6655E",
+                          "isFallback": false
+                        }
+                      },
+                      "sources": [
+                        {
+                          "height": null,
+                          "url": "https://image-cdn-ak.spotifycdn.com/image/ab67706c0000d72c2be362a09549b4f6e95ec1ea",
+                          "width": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "name": "Never Gonna Give You Up",
+                "ownerV2": {
+                  "__typename": "UserResponseWrapper",
+                  "data": {
+                    "__typename": "User",
+                    "avatar": {
+                      "sources": [
+                        {
+                          "height": 64,
+                          "url": "https://i.scdn.co/image/ab67757000003b8206d939ac279590cc5ffe6339",
+                          "width": 64
+                        },
+                        {
+                          "height": 300,
+                          "url": "https://i.scdn.co/image/ab6775700000ee8506d939ac279590cc5ffe6339",
+                          "width": 300
+                        }
+                      ]
+                    },
+                    "name": "nerdoji",
+                    "socialHandle": null,
+                    "uri": "spotify:user:31knwkg4r7pb6bxggpzl5ybdfnji",
+                    "username": "31knwkg4r7pb6bxggpzl5ybdfnji"
+                  }
+                },
+                "uri": "spotify:playlist:6HXpFwuNqwiWCLAU55LjHG",
+                "visualIdentity": {
+                  "squareCoverImage": {
+                    "__typename": "VisualIdentityImage",
+                    "extractedColorSet": {
+                      "encoreBaseSetTextColor": {
+                        "alpha": 255,
+                        "blue": 158,
+                        "green": 167,
+                        "red": 244
+                      },
+                      "highContrast": {
+                        "backgroundBase": {
+                          "alpha": 255,
+                          "blue": 56,
+                          "green": 63,
+                          "red": 129
+                        },
+                        "backgroundTintedBase": {
+                          "alpha": 255,
+                          "blue": 24,
+                          "green": 27,
+                          "red": 90
+                        },
+                        "textBase": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        },
+                        "textBrightAccent": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        },
+                        "textSubdued": {
+                          "alpha": 255,
+                          "blue": 180,
+                          "green": 189,
+                          "red": 255
+                        }
+                      },
+                      "higherContrast": {
+                        "backgroundBase": {
+                          "alpha": 255,
+                          "blue": 26,
+                          "green": 30,
+                          "red": 93
+                        },
+                        "backgroundTintedBase": {
+                          "alpha": 255,
+                          "blue": 59,
+                          "green": 65,
+                          "red": 132
+                        },
+                        "textBase": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        },
+                        "textBrightAccent": {
+                          "alpha": 255,
+                          "blue": 96,
+                          "green": 215,
+                          "red": 30
+                        },
+                        "textSubdued": {
+                          "alpha": 255,
+                          "blue": 180,
+                          "green": 189,
+                          "red": 255
+                        }
+                      },
+                      "minContrast": {
+                        "backgroundBase": {
+                          "alpha": 255,
+                          "blue": 104,
+                          "green": 112,
+                          "red": 184
+                        },
+                        "backgroundTintedBase": {
+                          "alpha": 255,
+                          "blue": 79,
+                          "green": 86,
+                          "red": 155
+                        },
+                        "textBase": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        },
+                        "textBrightAccent": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        },
+                        "textSubdued": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "matchedFields": []
+          },
+          {
+            "__typename": "TopResultHit",
+            "item": {
+              "__typename": "TrackResponseWrapper",
+              "data": {
+                "__typename": "Track",
+                "albumOfTrack": {
+                  "coverArt": {
+                    "extractedColors": {
+                      "colorDark": {
+                        "hex": "#A01008",
+                        "isFallback": false
+                      }
+                    },
+                    "sources": [
+                      {
+                        "height": 300,
+                        "url": "https://i.scdn.co/image/ab67616d00001e021dd1601cc6cf5c22236c353f",
+                        "width": 300
+                      },
+                      {
+                        "height": 64,
+                        "url": "https://i.scdn.co/image/ab67616d000048511dd1601cc6cf5c22236c353f",
+                        "width": 64
+                      },
+                      {
+                        "height": 640,
+                        "url": "https://i.scdn.co/image/ab67616d0000b2731dd1601cc6cf5c22236c353f",
+                        "width": 640
+                      }
+                    ]
+                  },
+                  "id": "2ZkniGmAB5M0Q87KYVkyf6",
+                  "name": "Never Gonna Give You Up (Nightcore)",
+                  "uri": "spotify:album:2ZkniGmAB5M0Q87KYVkyf6",
+                  "visualIdentity": {
+                    "squareCoverImage": {
+                      "__typename": "VisualIdentityImage",
+                      "extractedColorSet": {
+                        "encoreBaseSetTextColor": {
+                          "alpha": 255,
+                          "blue": 146,
+                          "green": 162,
+                          "red": 255
+                        },
+                        "highContrast": {
+                          "backgroundBase": {
+                            "alpha": 255,
+                            "blue": 5,
+                            "green": 12,
+                            "red": 158
+                          },
+                          "backgroundTintedBase": {
+                            "alpha": 255,
+                            "blue": 0,
+                            "green": 0,
+                            "red": 97
+                          },
+                          "textBase": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textBrightAccent": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textSubdued": {
+                            "alpha": 255,
+                            "blue": 177,
+                            "green": 190,
+                            "red": 255
+                          }
+                        },
+                        "higherContrast": {
+                          "backgroundBase": {
+                            "alpha": 255,
+                            "blue": 0,
+                            "green": 0,
+                            "red": 101
+                          },
+                          "backgroundTintedBase": {
+                            "alpha": 255,
+                            "blue": 41,
+                            "green": 52,
+                            "red": 147
+                          },
+                          "textBase": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textBrightAccent": {
+                            "alpha": 255,
+                            "blue": 96,
+                            "green": 215,
+                            "red": 30
+                          },
+                          "textSubdued": {
+                            "alpha": 255,
+                            "blue": 177,
+                            "green": 190,
+                            "red": 255
+                          }
+                        },
+                        "minContrast": {
+                          "backgroundBase": {
+                            "alpha": 255,
+                            "blue": 8,
+                            "green": 16,
+                            "red": 160
+                          },
+                          "backgroundTintedBase": {
+                            "alpha": 255,
+                            "blue": 0,
+                            "green": 0,
+                            "red": 100
+                          },
+                          "textBase": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textBrightAccent": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textSubdued": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "artists": {
+                  "items": [
+                    {
+                      "onPlatformReputationTrait": {
+                        "verification": {
+                          "aiPersona": null
+                        }
+                      },
+                      "profile": {
+                        "name": "Nightcore"
+                      },
+                      "uri": "spotify:artist:77t00lrU1uk65snqAdoPnt"
+                    },
+                    {
+                      "onPlatformReputationTrait": {
+                        "verification": {
+                          "aiPersona": null
+                        }
+                      },
+                      "profile": {
+                        "name": "Nightcore To The Moon"
+                      },
+                      "uri": "spotify:artist:5m51A18keKHP2AQDg33D3v"
+                    },
+                    {
+                      "onPlatformReputationTrait": {
+                        "verification": {
+                          "aiPersona": null
+                        }
+                      },
+                      "profile": {
+                        "name": "Cover Me Maybe"
+                      },
+                      "uri": "spotify:artist:2XhZS8FBGO0BqpXZ32PxsH"
+                    },
+                    {
+                      "onPlatformReputationTrait": {
+                        "verification": {
+                          "aiPersona": null
+                        }
+                      },
+                      "profile": {
+                        "name": "Phonk Me"
+                      },
+                      "uri": "spotify:artist:6XD3UTySoX43qZxjr7hjGL"
+                    }
+                  ]
+                },
+                "associationsV3": {
+                  "audioAssociations": {
+                    "totalCount": 0
+                  },
+                  "videoAssociations": {
+                    "totalCount": 0
+                  }
+                },
+                "contentRating": {
+                  "label": "NONE"
+                },
+                "duration": {
+                  "totalMilliseconds": 138564
+                },
+                "id": "2wxFyr7vXYScTAsdOuNUUj",
+                "trackMediaType": "AUDIO",
+                "name": "Never Gonna Give You Up (Nightcore)",
+                "playability": {
+                  "playable": true,
+                  "reason": "PLAYABLE"
+                },
+                "uri": "spotify:track:2wxFyr7vXYScTAsdOuNUUj",
+                "visualIdentity": {
+                  "sixteenByNineCoverImage": null
+                }
+              }
+            },
+            "matchedFields": []
+          },
+          {
+            "__typename": "TopResultHit",
+            "item": {
+              "__typename": "AlbumResponseWrapper",
+              "data": {
+                "__typename": "Album",
+                "artists": {
+                  "items": [
+                    {
+                      "onPlatformReputationTrait": {
+                        "verification": {
+                          "aiPersona": null
+                        }
+                      },
+                      "profile": {
+                        "name": "Datenshi"
+                      },
+                      "uri": "spotify:artist:4oRIaAvdRKAxvNrQUeiD7q"
+                    }
+                  ]
+                },
+                "coverArt": {
+                  "extractedColors": {
+                    "colorDark": {
+                      "hex": "#7E7383",
+                      "isFallback": false
+                    }
+                  },
+                  "sources": [
+                    {
+                      "height": 300,
+                      "url": "https://i.scdn.co/image/ab67616d00001e02671dd87ab0a753149c2c11bd",
+                      "width": 300
+                    },
+                    {
+                      "height": 64,
+                      "url": "https://i.scdn.co/image/ab67616d00004851671dd87ab0a753149c2c11bd",
+                      "width": 64
+                    },
+                    {
+                      "height": 640,
+                      "url": "https://i.scdn.co/image/ab67616d0000b273671dd87ab0a753149c2c11bd",
+                      "width": 640
+                    }
+                  ]
+                },
+                "date": {
+                  "year": 2024
+                },
+                "isAlbumPreRelease": false,
+                "name": "Never Gonna Give You Up (Datenshi Verion)",
+                "playability": {
+                  "playable": true,
+                  "reason": "PLAYABLE"
+                },
+                "preReleaseEndDateTime": null,
+                "type": "SINGLE",
+                "uri": "spotify:album:3grCdsJPVJ8L23XNDWJevX",
+                "visualIdentity": {
+                  "squareCoverImage": {
+                    "__typename": "VisualIdentityImage",
+                    "extractedColorSet": {
+                      "encoreBaseSetTextColor": {
+                        "alpha": 255,
+                        "blue": 205,
+                        "green": 181,
+                        "red": 197
+                      },
+                      "highContrast": {
+                        "backgroundBase": {
+                          "alpha": 255,
+                          "blue": 99,
+                          "green": 78,
+                          "red": 92
+                        },
+                        "backgroundTintedBase": {
+                          "alpha": 255,
+                          "blue": 65,
+                          "green": 46,
+                          "red": 59
+                        },
+                        "textBase": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        },
+                        "textBrightAccent": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        },
+                        "textSubdued": {
+                          "alpha": 255,
+                          "blue": 224,
+                          "green": 200,
+                          "red": 216
+                        }
+                      },
+                      "higherContrast": {
+                        "backgroundBase": {
+                          "alpha": 255,
+                          "blue": 68,
+                          "green": 48,
+                          "red": 62
+                        },
+                        "backgroundTintedBase": {
+                          "alpha": 255,
+                          "blue": 102,
+                          "green": 81,
+                          "red": 95
+                        },
+                        "textBase": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        },
+                        "textBrightAccent": {
+                          "alpha": 255,
+                          "blue": 96,
+                          "green": 215,
+                          "red": 30
+                        },
+                        "textSubdued": {
+                          "alpha": 255,
+                          "blue": 224,
+                          "green": 200,
+                          "red": 216
+                        }
+                      },
+                      "minContrast": {
+                        "backgroundBase": {
+                          "alpha": 255,
+                          "blue": 171,
+                          "green": 148,
+                          "red": 163
+                        },
+                        "backgroundTintedBase": {
+                          "alpha": 255,
+                          "blue": 146,
+                          "green": 123,
+                          "red": 138
+                        },
+                        "textBase": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        },
+                        "textBrightAccent": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        },
+                        "textSubdued": {
+                          "alpha": 255,
+                          "blue": 255,
+                          "green": 255,
+                          "red": 255
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "matchedFields": []
+          },
+          {
+            "__typename": "TopResultHit",
+            "item": {
+              "__typename": "TrackResponseWrapper",
+              "data": {
+                "__typename": "Track",
+                "albumOfTrack": {
+                  "coverArt": {
+                    "extractedColors": {
+                      "colorDark": {
+                        "hex": "#202040",
+                        "isFallback": false
+                      }
+                    },
+                    "sources": [
+                      {
+                        "height": 300,
+                        "url": "https://i.scdn.co/image/ab67616d00001e025aee52097d9c60cff71c9c6a",
+                        "width": 300
+                      },
+                      {
+                        "height": 64,
+                        "url": "https://i.scdn.co/image/ab67616d000048515aee52097d9c60cff71c9c6a",
+                        "width": 64
+                      },
+                      {
+                        "height": 640,
+                        "url": "https://i.scdn.co/image/ab67616d0000b2735aee52097d9c60cff71c9c6a",
+                        "width": 640
+                      }
+                    ]
+                  },
+                  "id": "1idsOLk2Y3ejaipue9yMB1",
+                  "name": "Never Gonna Give You Up",
+                  "uri": "spotify:album:1idsOLk2Y3ejaipue9yMB1",
+                  "visualIdentity": {
+                    "squareCoverImage": {
+                      "__typename": "VisualIdentityImage",
+                      "extractedColorSet": {
+                        "encoreBaseSetTextColor": {
+                          "alpha": 255,
+                          "blue": 226,
+                          "green": 184,
+                          "red": 181
+                        },
+                        "highContrast": {
+                          "backgroundBase": {
+                            "alpha": 255,
+                            "blue": 64,
+                            "green": 32,
+                            "red": 32
+                          },
+                          "backgroundTintedBase": {
+                            "alpha": 255,
+                            "blue": 109,
+                            "green": 73,
+                            "red": 71
+                          },
+                          "textBase": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textBrightAccent": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textSubdued": {
+                            "alpha": 255,
+                            "blue": 245,
+                            "green": 203,
+                            "red": 199
+                          }
+                        },
+                        "higherContrast": {
+                          "backgroundBase": {
+                            "alpha": 255,
+                            "blue": 64,
+                            "green": 32,
+                            "red": 32
+                          },
+                          "backgroundTintedBase": {
+                            "alpha": 255,
+                            "blue": 109,
+                            "green": 73,
+                            "red": 71
+                          },
+                          "textBase": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textBrightAccent": {
+                            "alpha": 255,
+                            "blue": 96,
+                            "green": 215,
+                            "red": 30
+                          },
+                          "textSubdued": {
+                            "alpha": 255,
+                            "blue": 245,
+                            "green": 203,
+                            "red": 199
+                          }
+                        },
+                        "minContrast": {
+                          "backgroundBase": {
+                            "alpha": 255,
+                            "blue": 64,
+                            "green": 32,
+                            "red": 32
+                          },
+                          "backgroundTintedBase": {
+                            "alpha": 255,
+                            "blue": 109,
+                            "green": 73,
+                            "red": 71
+                          },
+                          "textBase": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textBrightAccent": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          },
+                          "textSubdued": {
+                            "alpha": 255,
+                            "blue": 255,
+                            "green": 255,
+                            "red": 255
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "artists": {
+                  "items": [
+                    {
+                      "onPlatformReputationTrait": {
+                        "verification": {
+                          "aiPersona": null
+                        }
+                      },
+                      "profile": {
+                        "name": "Abdulla Al Jobayer Rasel"
+                      },
+                      "uri": "spotify:artist:4YjQaxFRWROROp2jKIPJiS"
+                    }
+                  ]
+                },
+                "associationsV3": {
+                  "audioAssociations": {
+                    "totalCount": 0
+                  },
+                  "videoAssociations": {
+                    "totalCount": 0
+                  }
+                },
+                "contentRating": {
+                  "label": "EXPLICIT"
+                },
+                "duration": {
+                  "totalMilliseconds": 75351
+                },
+                "id": "3gQLik5IzYJvlbkPiUY3OT",
+                "trackMediaType": "AUDIO",
+                "name": "Never Gonna Give You Up",
+                "playability": {
+                  "playable": true,
+                  "reason": "PLAYABLE"
+                },
+                "uri": "spotify:track:3gQLik5IzYJvlbkPiUY3OT",
+                "visualIdentity": {
+                  "sixteenByNineCoverImage": null
+                }
+              }
+            },
+            "matchedFields": [
+              "NAME",
+              "LYRICS"
+            ]
+          }
+        ]
+      },
+      "tracksV2": {
+        "totalCount": 1000
+      },
+      "users": {
+        "totalCount": 33
+      }
+    }
+  }
+}

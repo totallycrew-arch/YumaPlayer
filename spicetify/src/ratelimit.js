@@ -1,11 +1,13 @@
 /*
  * YumaPlayer (2026) | GPL-3.0 License | Contributors: see git history
  *
- * Global pacing for Spotify search requests. The Web API rate-limit bucket
- * is shared with the Spotify client's own api.spotify.com traffic, and the
- * Cosmos proxy does not expose Retry-After — so searches are spaced by a
- * fixed minimum interval, and a 429 arms a growing global cooldown that
- * every search waits out (reset once a search succeeds).
+ * Global pacing for Spotify search requests. Search runs through the official
+ * client's own GraphQL pipe (pathfinder.js) — the shared api.spotify.com
+ * bucket that 429'd us is no longer touched — but the partner endpoint's
+ * limits are undocumented, so searches are spaced by a fixed minimum
+ * interval, and a 429 arms a growing global cooldown that every search
+ * waits out (reset once a search succeeds). Errors carry their HTTP status
+ * (pathfinder.js toSearchError), which is what arms this ladder.
  */
 
 export const DEFAULT_MIN_INTERVAL_MS = 1000;

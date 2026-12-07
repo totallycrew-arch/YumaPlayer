@@ -56,7 +56,7 @@ build- and test-time tooling on the developer machine only — never shipped to 
 | :--- | :--- | :--- |
 | Language | JavaScript (ES2022, no framework) | Kotlin remains the only application language (§1); this is the ADR-017 exception for the extension bundle |
 | Build | esbuild 0.28.2 (pinned in `spicetify/package.json`) | `npm run build` / `npm run watch`; output installed to `%APPDATA%\spicetify\Extensions` |
-| Runtime host | Spotify desktop client + Spicetify 2.46.7 API | `Spicetify` global: `CosmosAsync`, `Platform`, `showNotification`, `PopupModal`, `LocalStorage` |
+| Runtime host | Spotify desktop client + Spicetify 2.46.7 API | `Spicetify` global: `GraphQL` (pathfinder search, `pathfinder.js`), `Player`, `Menu`, `showNotification`, `PopupModal`, `LocalStorage` |
 | UI | Spotify's own UI + Spicetify overlays | No separate application UI (ADR-017) |
 | Tests | Node built-in test runner (`node:test`) + JSON fixtures | Fixtures are the conformance bridge to `:together` wire models |
 | Tooling | Node 22 LTS, npm | Dev machine only |

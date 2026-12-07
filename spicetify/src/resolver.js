@@ -1,18 +1,18 @@
 /*
  * YumaPlayer (2026) | GPL-3.0 License | Contributors: see git history
  *
- * Room track → Spotify uri resolution: metadata search through the client's
- * own api.spotify.com pipe (CosmosAsync) scored by the ported
+ * Room track → Spotify uri resolution: metadata search through the official
+ * client's own GraphQL search pipe (pathfinder.js) scored by the ported
  * SpotifySearchScorer gates. Persisted matches mirror the Android app's
  * SpotifyMatchEntity table (LocalStorage instead of Room).
  */
 import { pick } from "./scorer.js";
 import { buildSearchAttempts } from "./searchquery.js";
 import { createRateLimiter } from "./ratelimit.js";
+import { searchTracks } from "./pathfinder.js";
 
 const CACHE_KEY = "yuma-together:match-cache";
 const CACHE_MAX_ENTRIES = 400;
-const SEARCH_LIMIT = 20;
 const RATE_LIMIT_RETRIES = 2;
 
 const limiter = createRateLimiter();
@@ -40,34 +40,6 @@ function saveCache(cache) {
   Spicetify.LocalStorage.set(CACHE_KEY, JSON.stringify(cache));
 }
 
-async function searchSpotify(query) {
-  const url =
-    "https://api.spotify.com/v1/search?type=track&limit=" +
-    SEARCH_LIMIT +
-    "&q=" +
-    encodeURIComponent(query);
-  const response = await Spicetify.CosmosAsync.get(url);
-  if (!response || typeof response !== "object") {
-    throw new Error("Empty response from Spotify search");
-  }
-  // The Cosmos proxy maps non-2xx to {code, error} and the Web API errors
-  // as {error:{status,message}} — either must surface, never read as an
-  // empty result set (that is how auth failures hid as "no results").
-  const status = typeof response.code === "number" ? response.code : response.error?.status;
-  if (status) {
-    const detail = typeof response.error === "string" ? response.error : response.error?.message;
-    console.error("[yuma-together] search error response", response);
-    const error = new Error(`Spotify search failed (HTTP ${status}${detail ? ` ${detail}` : ""})`);
-    error.status = status;
-    throw error;
-  }
-  if (!Array.isArray(response.tracks?.items)) {
-    console.error("[yuma-together] unexpected search response", Object.keys(response));
-    throw new Error("Malformed response from Spotify search");
-  }
-  return response.tracks.items;
-}
-
 /**
  * Run one search through the global rate limiter: waits out pacing and any
  * active cooldown, and on429 cools down (visible to the user) and retries
@@ -83,7 +55,7 @@ async function pacedSearch(query, notify) {
     if (delay > 0) await sleep(delay);
     limiter.markStarted(Date.now());
     try {
-      const items = await searchSpotify(query);
+      const items = await searchTracks(query);
       limiter.reset();
       return items;
     } catch (error) {

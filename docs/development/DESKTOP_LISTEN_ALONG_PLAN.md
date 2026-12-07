@@ -55,7 +55,7 @@ browse, lyrics, downloads, DSP/Automix), macOS/Linux packaging.
  spicetify/  (JS extension — guest T1, host T2; esbuild bundle → %APPDATA%\spicetify\Extensions)
     │  speaks the relay protocol (spec: :together / TogetherMessages.kt, enforced by fixture tests)
     ├──▶ relay (Node/express+ws; patched 83c00d5b: ?token= WS auth + CORS reflection)
-    ├──▶ Spotify client APIs (CosmosAsync / Platform) — search, player state, controls
+    ├──▶ Spotify client APIs (GraphQL pathfinder search / Player) — search, player state, controls
     └──▶ JS port of SpotifySearchScorer gates — YT-metadata → Spotify resolution (T1)
 
  :together (unchanged, ADR-016)  ◀── :app (Android host/guest, unchanged)

@@ -10,7 +10,7 @@ Spotify's own player). Design docs: `docs/development/DESKTOP_LISTEN_ALONG_PLAN.
 | Command | Purpose |
 | --- | --- |
 | `npm install` | install pinned dev deps (esbuild, TECHSTACK §2c) |
-| `npm test` | `node:test` suites — matcher/scorer/sync/planner + wire conformance |
+| `npm test` | `node:test` suites — matcher/scorer/sync/planner/pathfinder + wire conformance |
 | `npm run build` | bundle `src/index.js` → `dist/yuma-together.js` |
 | `npm run deploy` | build + copy into `%APPDATA%\spicetify\Extensions` |
 | `npm run watch` | rebuild on change (dev loop: watch, then `spicetify apply`) |
