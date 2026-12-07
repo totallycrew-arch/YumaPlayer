@@ -24,6 +24,16 @@ export function buildClientHello({ sessionId, sessionKey, clientId, displayName 
   };
 }
 
+/** control_request — guest → host playback control; the relay routes it to the host. */
+export function buildControlRequest({ sessionId, participantId, action }) {
+  return {
+    type: "control_request",
+    sessionId,
+    participantId,
+    action,
+  };
+}
+
 /** heartbeat_ping — keep-alive; the relay answers heartbeat_pong. */
 export function buildHeartbeatPing({ sessionId, pingId, clientElapsedRealtimeMs }) {
   return {

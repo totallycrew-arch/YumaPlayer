@@ -7,9 +7,11 @@ import {
   PROTOCOL_VERSION,
   belongsToSession,
   buildClientHello,
+  buildControlRequest,
   buildHeartbeatPing,
   decodeMessage,
 } from "../src/protocol.js";
+import { buildPlayPauseAction, buildSeekToTrackAction } from "../src/control.js";
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const load = (name) => readFileSync(join(fixturesDir, name), "utf8");
@@ -70,6 +72,37 @@ test("control_request fixture keeps the typed seek action", () => {
   const { message } = decodeMessage(load("control_request.json"));
   assert.equal(message.action.type, "seek_to");
   assert.equal(message.action.positionMs, 65000);
+});
+
+test("control_request builder reproduces the fixture exactly", () => {
+  const fixture = JSON.parse(load("control_request.json"));
+  const built = buildControlRequest({
+    sessionId: fixture.sessionId,
+    participantId: fixture.participantId,
+    action: { type: fixture.action.type, positionMs: fixture.action.positionMs },
+  });
+  assert.deepEqual(built, fixture);
+});
+
+test("play/pause control actions carry only the discriminator", () => {
+  const base = { sessionId: "sess-01HXYZ", participantId: "p-guest" };
+  assert.deepEqual(buildControlRequest({ ...base, action: buildPlayPauseAction(true) }), {
+    type: "control_request",
+    sessionId: "sess-01HXYZ",
+    participantId: "p-guest",
+    action: { type: "play" },
+  });
+  assert.deepEqual(buildControlRequest({ ...base, action: buildPlayPauseAction(false) }).action, { type: "pause" });
+});
+
+test("seek_to_track control action always writes positionMs", () => {
+  const built = buildControlRequest({
+    sessionId: "sess-01HXYZ",
+    participantId: "p-guest",
+    action: buildSeekToTrackAction("trk-2", 0),
+  });
+  assert.deepEqual(built.action, { type: "seek_to_track", trackId: "trk-2", positionMs: 0 });
+  assert.deepEqual(Object.keys(built).sort(), ["action", "participantId", "sessionId", "type"]);
 });
 
 test("malformed frames are rejected loudly", () => {

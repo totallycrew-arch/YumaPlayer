@@ -18,7 +18,12 @@ const RATE_LIMIT_RETRIES = 2;
 const limiter = createRateLimiter();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function loadCache() {
+/**
+ * Persisted trackId → uri matches. guestcontrol maps a locally played uri
+ * back to a room track id through this (skip control); resolveTrack uses it
+ * to skip searches for already-matched tracks.
+ */
+export function loadCache() {
   try {
     const raw = Spicetify.LocalStorage.get(CACHE_KEY);
     const parsed = raw ? JSON.parse(raw) : {};

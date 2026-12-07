@@ -9,13 +9,39 @@
 
 /** Current playback snapshot for the planner. */
 export function snapshot() {
-  const item = Spicetify.Player.data?.item;
   return {
-    uri: item?.uri ?? null,
-    isPlaying: Spicetify.Player.isPlaying(),
-    progressMs: Spicetify.Player.getProgress(),
-    durationMs: Spicetify.Player.getDuration(),
+    uri: getUri(),
+    isPlaying: isPlaying(),
+    progressMs: getProgress(),
+    durationMs: getDuration(),
   };
+}
+
+// Adapter surface for GuestControl (kept Spicetify-facing in this one module,
+// the extension's single player boundary per the plan's risk table).
+
+export function isPlaying() {
+  return Spicetify.Player.isPlaying();
+}
+
+export function getUri() {
+  return Spicetify.Player.data?.item?.uri ?? null;
+}
+
+export function getProgress() {
+  return Spicetify.Player.getProgress();
+}
+
+export function getDuration() {
+  return Spicetify.Player.getDuration();
+}
+
+export function onEvent(type, handler) {
+  Spicetify.Player.addEventListener(type, handler);
+}
+
+export function offEvent(type, handler) {
+  Spicetify.Player.removeEventListener(type, handler);
 }
 
 export function playUri(uri) {

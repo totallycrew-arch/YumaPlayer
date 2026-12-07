@@ -4,13 +4,17 @@
  * Guest session coordinator: owns the relay client, runs the planner against
  * every room state and executes its ops against the Spotify player (the
  * impure half of the planner/executor split). Mirrors the Android guest flow:
- * resolve track → switch → play/pause/seek with drift correction.
+ * resolve track → switch → play/pause/seek with drift correction — and turns
+ * local user actions back into control_request frames (GuestControl), with
+ * echo bookkeeping around every player call so our own applies are never
+ * reported as user intent.
  */
 import { resolveCode } from "./api.js";
 import { TogetherClient } from "./client.js";
+import { GuestControl } from "./guestcontrol.js";
 import { planApply } from "./planner.js";
 import * as player from "./player.js";
-import { resolveTrack } from "./resolver.js";
+import { loadCache, resolveTrack } from "./resolver.js";
 
 export class GuestSession {
   /**
@@ -21,6 +25,20 @@ export class GuestSession {
     this.settings = settings;
     this.notify = notify;
     this.client = null;
+    this.control = new GuestControl({
+      adapter: player,
+      now: () => Date.now(),
+      send: (message) => (this.client ? this.client.send(message) : false),
+      getParticipantId: () => this.client?.myParticipantId ?? null,
+      notify: (kind, text) => this.notify(kind, text),
+      getRoom: () => this.latestRoom,
+      getMatchCache: () => loadCache(),
+      onBlocked: () => {
+        // Host disabled control: drop the guard and revert the local change.
+        this.control.clearPending();
+        this.replan();
+      },
+    });
     this.resetState();
   }
 
@@ -35,6 +53,7 @@ export class GuestSession {
     this.lastAppliedSentAt = 0;
     this.latestRoom = null;
     this.switching = false;
+    this.control.stop(); // no session → no local control events
   }
 
   /** Resolve the session code over REST, then open the socket as a guest. */
@@ -56,6 +75,7 @@ export class GuestSession {
       displayName: this.settings.displayName || "Guest",
       token: this.settings.bearerToken,
     });
+    this.control.start();
   }
 
   leave(reason = "Left session") {
@@ -91,6 +111,9 @@ export class GuestSession {
   }
 
   process(room, force) {
+    // Pending-control guard first: a state that does not yet reflect a sent
+    // control must not be applied or it reverts the user's action.
+    if (!this.control.consumePending(room, Date.now())) return;
     const local = player.snapshot();
     const plan = planApply({
       room,
@@ -120,13 +143,13 @@ export class GuestSession {
         });
         break;
       case "seek":
-        player.seekMs(op.targetMs);
+        this.control.remote(() => player.seekMs(op.targetMs));
         break;
       case "play":
-        player.play();
+        this.control.remote(() => player.play(), { isPlaying: true });
         break;
       case "pause":
-        player.pause();
+        this.control.remote(() => player.pause(), { isPlaying: false });
         break;
       default:
         break;
@@ -157,6 +180,9 @@ export class GuestSession {
 
   async executeSwitch(op) {
     this.switching = true;
+    // The songchange from playUri lands mid-await: keep the echo depth open
+    // across the whole load so the switch is never reported as a user skip.
+    this.control.beginRemote({ uri: op.uri, isPlaying: op.shouldPlay });
     try {
       // Already on the target uri (user was playing it, or a retry): no
       // songchange will fire, so skip the load wait and go straight to sync.
@@ -176,6 +202,7 @@ export class GuestSession {
       if (!op.shouldPlay) player.pause();
       this.currentTrackId = op.trackId;
     } finally {
+      this.control.endRemote();
       this.switching = false;
     }
     this.replan();

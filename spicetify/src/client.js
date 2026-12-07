@@ -51,10 +51,13 @@ export class TogetherClient {
     this.handlers.onStopped?.(reason);
   }
 
+  /** @returns {boolean} true when the frame went out on an open socket */
   send(message) {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(message));
+      return true;
     }
+    return false;
   }
 
   openSocket() {
