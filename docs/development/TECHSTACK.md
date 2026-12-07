@@ -36,6 +36,8 @@ In case of conflict between this file and code, this file takes precedence. In c
 ## 2b. Desktop Stack (ADR-015, approved 2026-12-06)
 
 Applies to the `:desktop` module only (Windows-first Compose Multiplatform companion). Android is unaffected.
+**Status: shelved as fallback (ADR-017, 2026-12-07)** — the `:desktop` module stays in the tree with its
+Phase 3 vlcj guest code kept (uncommitted), but the active desktop listen-along path is §2c below.
 
 | Category | Technology | Notes |
 | :--- | :--- | :--- |
@@ -44,6 +46,20 @@ Applies to the `:desktop` module only (Windows-first Compose Multiplatform compa
 | DI | Koin 4.2.2 | Desktop-only; Android keeps Hilt |
 | Shared protocol | `:together` module (ADR-016) | Ktor + kotlinx-serialization, zero Android/Compose imports |
 | Settings | Properties file (no Room/DataStore) | Server address/token keys mirror `TOGETHER_SELF_HOSTING.md` §1 |
+
+## 2c. Spicetify Extension Stack (ADR-017, approved 2026-12-07)
+
+Applies to the in-repo `spicetify/` extension (desktop Spotify listen-along client). Node/npm are
+build- and test-time tooling on the developer machine only — never shipped to users.
+
+| Category | Technology | Notes |
+| :--- | :--- | :--- |
+| Language | JavaScript (ES2022, no framework) | Kotlin remains the only application language (§1); this is the ADR-017 exception for the extension bundle |
+| Build | esbuild 0.28.2 (pinned in `spicetify/package.json`) | `npm run build` / `npm run watch`; output installed to `%APPDATA%\spicetify\Extensions` |
+| Runtime host | Spotify desktop client + Spicetify 2.46.7 API | `Spicetify` global: `CosmosAsync`, `Platform`, `showNotification`, `PopupModal`, `LocalStorage` |
+| UI | Spotify's own UI + Spicetify overlays | No separate application UI (ADR-017) |
+| Tests | Node built-in test runner (`node:test`) + JSON fixtures | Fixtures are the conformance bridge to `:together` wire models |
+| Tooling | Node 22 LTS, npm | Dev machine only |
 
 ## 3. Blacklist — Strictly Forbidden
 

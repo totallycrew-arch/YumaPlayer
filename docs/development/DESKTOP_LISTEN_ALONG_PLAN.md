@@ -4,16 +4,30 @@
 Phase 2 (`:desktop` skeleton + online relay integration) completed 2026-12-07 — targeted verification green
 (`:desktop:test`, `:together:test`, `:app` compile/test-compile) **and** end-to-end verified against a live
 relay: desktop joined an Android-created session and mirrored host play/pause/track-switch actions live.
+
+**Pivoted 2026-12-07 (ADR-017):** the desktop listen-along vehicle is now a **Spicetify extension** inside
+desktop Spotify (`spicetify/`), not the `:desktop` CMP app. T0 feasibility spikes ran green the same day:
+(1) transport — Spotify CSP allows the relay, `CosmosAsync` reaches external origins; (2) protocol — relay
+patched for browser clients (`?token=` WS query auth + CORS reflection, `music-together-server@83c00d5b`,
+deployed) and the extension completes `client_hello → server_welcome`; (3) track identity — Odesli's API is
+dead, metadata+native-search measured 93% (43/46) confirmed matches on a real user playlist, and the phone
+side reuses the production `SpotifyPlaybackResolver` for the opposite direction. Phases 0–2 remain valid and
+committed (`7647598b`); Phase 3's vlcj guest work is **shelved** (kept uncommitted) as a fallback reference
+client. **Current work: T1–T3 (§6).**
+
 **Scope:** Online relay only (Music Together over a relay server). LAN sessions are **deferred** — the
 shared code still moves so LAN can be enabled later with no porting.
-**Related:** ADR-015, ADR-016, `TOGETHER_SELF_HOSTING.md`, `YUMA_RULES.md`, `TECHSTACK.md`.
+**Related:** ADR-015, ADR-016, **ADR-017**, `CROSS_PLATFORM_LISTEN_TOGETHER_THEORY.md`,
+`TOGETHER_SELF_HOSTING.md`, `YUMA_RULES.md`, `TECHSTACK.md` (§2c).
 
 ---
 
 ## 1. Goal
 
-A Windows-first desktop app (Kotlin/JVM, Compose Multiplatform) that integrates with YumaPlayer's
-existing **Music Together online relay**:
+A Windows-first desktop client for YumaPlayer's existing **Music Together online relay**. Since ADR-017
+the vehicle is a **Spicetify extension** running inside desktop Spotify (`spicetify/`, plain JS + esbuild);
+the Compose Multiplatform `:desktop` app delivered in Phases 0–2 is shelved as a fallback reference client.
+Both vehicles target the same roles:
 
 - **Guest:** join a session by code, receive room state over WebSocket, play the current track locally
   in sync with the host (listen along).
@@ -27,29 +41,31 @@ browse, lyrics, downloads, DSP/Automix), macOS/Linux packaging.
 
 | Concern | Decision |
 | --- | --- |
-| Vehicle | Same repo, new `:desktop` module (Compose Multiplatform, Kotlin/JVM, Windows-first) |
-| Protocol code | New pure-JVM `:together` module extracted from `:app` (ADR-016) — no duplication |
-| Playback | vlcj (VLC backend) — Media3 has no desktop equivalent (ADR-004 stays Android-only) |
-| DI | Koin (desktop only; Android keeps Hilt) |
-| Connection mode | Online relay only for now; LAN deferred |
+| Vehicle | **Spicetify extension, in-repo `spicetify/` (ADR-017)** — plain JS + esbuild; the `:desktop` CMP module from Phases 0–2 stays shelved as fallback |
+| Protocol code | `:together` (ADR-016) remains the spec; the extension re-implements it in JS behind JSON fixture conformance tests (ADR-017) |
+| Playback | Spotify's own engine — host mirrors Spotify's player state, guest applies incoming play/pause/seek; phone side reuses `SpotifyPlaybackResolver` |
+| Track identity | Honest metadata + platform ids, listener-side native resolution; no Odesli (public API dead as of 2026-12-07) |
+| Connection mode | Online relay only; relay accepts browser clients (`?token=` WS auth + CORS, `music-together-server@83c00d5b`) |
 | Android app | Untouched behaviorally; `:app` keeps working via the `:together` dependency |
+| Shelved | `:desktop` CMP + vlcj + Koin: Phases 0–2 committed (`7647598b`); Phase 3 vlcj guest code kept uncommitted |
 
 ## 3. Target Architecture
 
 ```
- :desktop (Compose UI, Koin, vlcj engine, sync layer)
-    │
-    ├──▶ :together        (NEW — wire protocol, REST/WS clients, endpoint resolution, LAN server code)
-    │ ▲
-    │      └── :app depends on :together too (same package → zero import churn)
-    │
-    ├──▶ :core:innertube  (YouTube Music stream resolution — pure JVM, as-is)
-    ├──▶ :spotifycore     (Spotify playlist metadata for host mode — pure JVM, as-is)
-    └──▶ :flaccore        (lossless streams — pure JVM, as-is, later phase)
+ spicetify/  (JS extension — guest T1, host T2; esbuild bundle → %APPDATA%\spicetify\Extensions)
+    │  speaks the relay protocol (spec: :together / TogetherMessages.kt, enforced by fixture tests)
+    ├──▶ relay (Node/express+ws; patched 83c00d5b: ?token= WS auth + CORS reflection)
+    ├──▶ Spotify client APIs (CosmosAsync / Platform) — search, player state, controls
+    └──▶ JS port of SpotifySearchScorer gates — YT-metadata → Spotify resolution (T1)
+
+ :together (unchanged, ADR-016)  ◀── :app (Android host/guest, unchanged)
+ :desktop  (CMP + vlcj + Koin — SHELVED fallback; Phase 3 vlcj guest code kept uncommitted)
 ```
 
-`:together` depends only on Ktor, kotlinx-serialization, and coroutines (all already approved in
-`libs.versions.toml`). No Android, no Compose, no DataStore.
+Phases 0–2 built the original `:desktop` architecture (retained as record): `:together` depends only on
+Ktor, kotlinx-serialization, and coroutines (all already approved in `libs.versions.toml`). No Android, no
+Compose, no DataStore. The extension consumes the same protocol as a JS re-implementation under JSON
+fixture conformance tests — not as a shared binary.
 
 ## 4. Porting Map (15 files in `app/.../together/`)
 
@@ -115,23 +131,29 @@ previous inline logic; 11 tests in `TogetherOnlineErrorsTest`).
 
 | Phase | Content | Exit criterion |
 | --- | --- | --- |
-| **0** | This plan, ADR-015/016, TECHSTACK desktop section, docs index | Docs merged |
-| **1** | Extract `:together` (move 12 files, break 4 seams, move test, `:app` depends on `:together`, update `MODULES.md`) | `:together:test` green **and** `:app` compiles — zero behavioral change |
-| **2** | `:desktop` skeleton + **online relay integration**: window, settings (server URL/token), create/resolve session, WS connect, room state, join/host lifecycle, **join-approval UI** (approve/deny pending guests + settings toggles — deliberately pulled forward from Phase 4 because the relay protocol already supports it) | Desktop joins a session created by the Android app and displays live room state |
-| **3** | vlcj playback engine + stream resolution (`:core:innertube`) + guest sync (drift correction via shared `TogetherPlaybackSync`) | PC audibly plays along in sync with the host — headline milestone |
-| **4** | Host mode: playlist selection (`:core:innertube` + `:spotifycore`), broadcast cadence, join approvals, moderation | Phone can join and listen along to a desktop-hosted session |
-| **5** | UI completion: sync-quality indicator (drift ms, reconnect), participant list, desktop theming, media keys | Feature-complete MVP |
-| **6** | Packaging: `jpackage` MSI via Compose `nativeDistributions`, bundled JRE + libvlc detection, release CI | Installable Windows build |
+| **0** | This plan, ADR-015/016, TECHSTACK desktop section, docs index | ✅ Done — merged (`7647598b`) |
+| **1** | Extract `:together` (move 12 files, break 4 seams, move test, `:app` depends on `:together`, update `MODULES.md`) | ✅ Done — `:together:test` green **and** `:app` compiles — zero behavioral change |
+| **2** | `:desktop` skeleton + **online relay integration**: window, settings (server URL/token), create/resolve session, WS connect, room state, join/host lifecycle, **join-approval UI** | ✅ Done — desktop joined a session created by the Android app and mirrored live actions |
+| **3–6** | *(superseded by ADR-017)* vlcj playback, CMP host mode, desktop UI completion, `jpackage` packaging — **shelved**; Phase 3 vlcj guest code kept uncommitted as fallback | — revisit only if the extension route fails |
+| **T0** | Feasibility spikes: (a) CSP + relay + protocol from inside Spotify, (b) relay origin/auth acceptance, (c) track-identity bridge quality | ✅ Done 2026-12-07 — **3/3 green** (relay patch `83c00d5b` deployed; bridge 93% measured + `SpotifyPlaybackResolver` reuse) |
+| **T1** | Extension **guest**: in-repo esbuild project (`spicetify/`), session create/resolve + WS join (`?token=`), room-state **apply loop** against the Spotify player (play/pause/seek, drift gate), YT→Spotify scorer-gate port + search, JSON conformance fixtures both directions, settings | Phone-hosted session audibly plays along in desktop Spotify, in sync — headline milestone |
+| **T2** | Extension **host**: mirror Spotify's player state → `room_state` broadcast cadence, session create UI, join approvals, moderation; Spotify's own queue is the room queue | Phone joins a Spotify-hosted session and follows along |
+| **T3** | Polish: sync/drift indicator, reconnect UX, match cache (mirror of `SpotifyMatchEntity`), unresolved-track placeholder states, distribution (install script / marketplace) + user docs | Feature-complete MVP; §9 verification green |
 
-## 7. New Dependencies (approved 2026-12-06)
+## 7. Dependencies & Infrastructure
+
+**Extension path (ADR-017, approved 2026-12-07):** no Gradle dependencies are added; `TECHSTACK.md` §2c
+documents the JS stack in the same change as ADR-017.
 
 | Component | Version | Purpose |
 | --- | --- | --- |
-| `org.jetbrains.compose` (Gradle plugin) | 1.13.0 | Compose Multiplatform desktop UI |
-| `uk.co.caprica:vlcj` | 4.12.1 (stable) | VLC playback bindings (requires VLC 3.x runtime) |
-| `io.insert-koin:koin-core` / `koin-compose` | 4.2.2 (stable) | Desktop DI |
+| esbuild | 0.28.2 (pinned in `spicetify/package.json`) | Bundle the extension |
+| `ws` (dev-only harness) | npm latest | Protocol conformance / live spike harness (never bundled) |
+| Relay patch | `music-together-server@83c00d5b` (deployed) | `?token=` WS query auth + CORS reflection for browser clients |
 
-`TECHSTACK.md` gains a Desktop section in the same change that first applies these (TECHSTACK §4.5).
+**Shelved with `:desktop` (approved 2026-12-06, kept uncommitted):** `org.jetbrains.compose` 1.13.0,
+`uk.co.caprica:vlcj` 4.12.1, `io.insert-koin:koin-*` 4.2.2 (TECHSTACK §2b).
+
 Everything else (Ktor 3.5.1, kotlinx-serialization 1.11.0, coroutines 1.11.0, JUnit 4) reuses the
 existing catalog — no version changes.
 
@@ -139,19 +161,22 @@ existing catalog — no version changes.
 
 | Risk | Mitigation |
 | --- | --- |
-| Compose Multiplatform 1.13.0 vs Kotlin 2.4.0 compatibility | Verify at Phase 2 start; fallback to CMP 1.12.2; any Kotlin bump requires explicit approval (TECHSTACK §4.3) |
-| vlcj needs a VLC 3.x installation | Document requirement; Phase 6 bundles/detects libvlc |
-| Relay availability: needs server address + `TOGETHER_BEARER_TOKEN` | Same `local.properties` key as the Android build; settings UI allows override; endpoint discovery shared from `:together` |
-| Guest sync drift (vlcj seek latency vs Media3) | Phase 3 tuning loop with visible drift metric (also a UI feature in Phase 5) |
-| Unresolvable guest tracks (removed/private videos) | Explicit "can't play this track" state — never silent desync (YUMA_RULES §1.2) |
-| Split package (`:app` + `:together` share `…archivetune.together`) | Legal on JVM classpath; verify R8 keep rules are package-scoped during Phase 1 |
-| Flavor source sets (`gms`/`foss`) referencing together code | Grep both source sets in Phase 1 before moving |
+| Spotify client updates break the Spicetify API | Keep the T0 spike extension as a canary; wrap every `Spicetify.*` call in one adapter module; re-run the T0 harness after client updates |
+| Protocol drift: JS re-implementation vs `:together` | JSON fixture conformance tests in both directions (T1 exit criterion; YUMA_RULES §5) |
+| Spotify Premium effectively required for on-demand playback | Document as a host/guest requirement; without Premium the extension degrades to state-mirroring only |
+| ToS grey area (third-party client modification) | Accepted risk documented in the theory doc §8; relay stays private + token-gated |
+| Bearer token in the WS upgrade URL (`?token=`) | HTTPS-only relay; header auth still enforced for native clients; relay never logs query strings |
+| YT→Spotify match failures (covers, rarities, region gaps) | Duration + version-conflict gates ported from `SpotifySearchScorer`; unresolved tracks become explicit placeholders — never silent desync (YUMA_RULES §1.2) |
+| Relay availability: needs server address + `TOGETHER_BEARER_TOKEN` | Same `local.properties` key as the Android build; extension settings allow override |
+| Shelved `:desktop` rots while the extension advances | Before any deletion decision at T3, re-run targeted `:desktop:test`; keep only if the extension route has fully proven out |
 
 ## 9. Verification (per YUMA_RULES §9)
 
-- **Phase 1:** TARGETED — `:together:test` + smallest `:app` compile task; endpoint assertions must
-  pass unchanged (rewritten only against a fake store).
-- **Phase 2–5:** TARGETED per feature (module compile + relevant test classes only).
-- **Phase 6:** FULL tier before any release artifact.
-- Physical-device checks are N/A for desktop; audio/sync quality is validated by listening on the
-  target Windows machine.
+- **Phases 1–2 (completed):** TARGETED — `:together:test` + smallest `:app` compile task, `:desktop:test`,
+  plus a live E2E against the real relay with an Android host.
+- **T1–T2:** TARGETED — `node:test` unit tests for the scorer port and the apply-loop state machine;
+  JSON fixture conformance against `:together` wire models; live E2E reusing the Phase 2 harness pattern
+  (Android host ↔ extension guest, then Spotify host ↔ Android guest).
+- **T3:** release checklist + FULL Android tier before tagging, since the extension ships alongside the app.
+- Physical-device checks are N/A for the desktop side; audio/sync quality is validated by listening on
+  the target Windows machine (extension) and the phone (Android).

@@ -23,6 +23,7 @@ Each record captures the context, decision, rationale, and consequences of a key
 - **[ADR-014](#adr-014-playback-monolith-decomposition--subsystem-coordinator-architecture)** — Playback Monolith Decomposition & Subsystem Coordinator Architecture
 - **[ADR-015](#adr-015-compose-multiplatform-desktop-target--vlcj-playback)** — Compose Multiplatform Desktop Target & vlcj Playback
 - **[ADR-016](#adr-016-together-protocol-extracted-into-together-module)** — Together Protocol Extracted into `:together` Module
+- **[ADR-017](#adr-017-spicetify-extension-as-desktop-listen-along-vehicle)** — Spicetify Extension as Desktop Listen-Along Vehicle
 
 ---
 
@@ -249,4 +250,23 @@ Each record captures the context, decision, rationale, and consequences of a key
 - **Consequences:**
   - *Positive:* One protocol implementation shared by Android and desktop; endpoint logic unit-testable without Android; `:together` testable headless.
   - *Negative:* Split package across `:app` and `:together` (legal on the JVM classpath, but R8 keep rules must stay package-scoped); `:app` gains one more module dependency; cross-module API surface of the protocol package widens.
+
+---
+
+## ADR-017: Spicetify Extension as Desktop Listen-Along Vehicle
+
+- **Status:** Accepted (2026-12-07)
+- **Context:** Phase 3 of `DESKTOP_LISTEN_ALONG_PLAN.md` (vlcj guest playback in the `:desktop` Compose Multiplatform app) was in progress when `CROSS_PLATFORM_LISTEN_TOGETHER_THEORY.md` proposed driving the desktop side of Music Together from a Spicetify extension inside desktop Spotify instead of a standalone app. Per that doc's T0 plan, feasibility spikes were run before any pivot (2026-12-07) — all green:
+  1. **Transport:** Spotify's CSP lets an extension reach the relay (`fetch` no-cors OK); the relay accepts the extension's origin; Spotify's `CosmosAsync` pipe reaches external origins as a backup channel; localhost is reachable (companion-daemon fallback remains viable).
+  2. **Protocol:** a browser `WebSocket` cannot send `Authorization` headers, so the relay gained **additive** `?token=` query auth on the WS upgrade plus CORS reflection for REST (GitHub `music-together-server` commit `83c00d5b`, deployed; native clients keep header auth). The extension completes `client_hello → server_welcome` end-to-end and plain unauthenticated upgrades are still rejected (401).
+  3. **Track identity:** Odesli's public API is dead (all `api.song.link`/`song.link/oembed` routes 404), so identity resolves as **metadata + native search**: measured 93% (43/46) confirmed matches with naive scoring against a real user playlist (VTuber/HOYO-MiX + major-label mix), and the phone side already ships production-grade resolution (`SpotifyPlaybackResolver` + `SpotifySearchScorer`, unit-tested) for the opposite direction.
+- **Decision:**
+  1. The desktop listen-along vehicle becomes a **Spicetify extension** — plain JavaScript, esbuild-bundled, in-repo under `spicetify/` — speaking the existing relay protocol directly. Both roles: **guest** first (T1), then **host** (T2).
+  2. **Track identity travels as honest metadata plus platform ids; the listener resolves natively.** PC-host→phone-guest reuses `SpotifyPlaybackResolver` unchanged (adapter only). Phone-host→PC-guest ports the scorer's gates (title/duration/version-conflict logic, a small pure subset of `SpotifySearchScorer`) to JS and searches Spotify through the client's own APIs. No Odesli or any other mapping service.
+  3. The extension never owns a music UI: as host it mirrors Spotify's own player state (Spotify's UI *is* the controls); as guest it applies incoming play/pause/seek to the Spotify player.
+  4. ADR-015's `:desktop` module is **shelved as a fallback/reference** — its Phase 3 vlcj guest code is kept (uncommitted) — while ADR-015 and ADR-016 remain valid for the shared `:together` module, which stays the protocol specification.
+  5. Wire-format parity between the JS re-implementation and `:together` is enforced by JSON fixture conformance tests in both directions.
+- **Consequences:**
+  - *Positive:* Zero standalone UI to build or maintain; Spotify's catalog, playback engine, auth, and controls come for free; the hardest resolution direction is already solved and tested in-repo; all three T0 risks retired with live evidence.
+  - *Negative:* The protocol is re-implemented in JS (drift risk → fixture tests); Spicetify breaks on Spotify client updates; meaningful on-demand playback effectively requires Spotify Premium; extension/Spotify ToS grey area (theory doc §8); the `:desktop` CMP app is maintained-but-shelved until the extension proves out.
 
