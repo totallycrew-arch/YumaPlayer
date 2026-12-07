@@ -20,8 +20,10 @@ export function notify(kind, text) {
  * @param {() => string} actions.getStatus
  */
 export function registerUi(actions) {
+  // spicetify 2.46.7: Spicetify.Menu exposes {Item, SubMenu} only — items
+  // register on the instance (ContextMenuV2.Item.register()).
   const item = new Spicetify.Menu.Item("Music Together…", true, () => openModal(actions));
-  Spicetify.Menu.register(item);
+  item.register();
 }
 
 function openModal(actions) {
