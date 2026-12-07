@@ -1,0 +1,13 @@
+{
+  "type": "server_welcome",
+  "protocolVersion": 1,
+  "sessionId": "sess-01HXYZ",
+  "participantId": "p-guest",
+  "role": "GUEST",
+  "isPending": false,
+  "settings": {
+    "allowGuestsToAddTracks": true,
+    "allowGuestsToControlPlayback": false,
+    "requireHostApprovalToJoin": false
+  }
+}

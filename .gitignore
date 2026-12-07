@@ -104,6 +104,10 @@ core.*
 *.bin
 /.trae
 
+# Spicetify extension (ADR-017)
+/spicetify/node_modules/
+/spicetify/dist/
+
 # Node server
 /server/node_modules/
 /server/data/

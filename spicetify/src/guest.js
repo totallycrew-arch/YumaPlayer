@@ -1,0 +1,190 @@
+/*
+ * YumaPlayer (2026) | GPL-3.0 License | Contributors: see git history
+ *
+ * Guest session coordinator: owns the relay client, runs the planner against
+ * every room state and executes its ops against the Spotify player (the
+ * impure half of the planner/executor split). Mirrors the Android guest flow:
+ * resolve track → switch → play/pause/seek with drift correction.
+ */
+import { resolveCode } from "./api.js";
+import { TogetherClient } from "./client.js";
+import { planApply } from "./planner.js";
+import * as player from "./player.js";
+import { resolveTrack } from "./resolver.js";
+
+export class GuestSession {
+  /**
+   * @param {{serverUrl: string, bearerToken: string, displayName: string}} settings
+   * @param {(kind: "info"|"error", text: string) => void} notify
+   */
+  constructor(settings, notify) {
+    this.settings = settings;
+    this.notify = notify;
+    this.client = null;
+    this.resetState();
+  }
+
+  get joined() {
+    return this.sessionId !== null;
+  }
+
+  resetState() {
+    this.sessionId = null;
+    this.currentTrackId = null;
+    this.resolution = { trackId: null, state: "idle", uri: null };
+    this.lastAppliedSentAt = 0;
+    this.latestRoom = null;
+    this.switching = false;
+  }
+
+  /** Resolve the session code over REST, then open the socket as a guest. */
+  async join(code) {
+    this.leave("Rejoining");
+    const resolved = await resolveCode(this.settings, code);
+    this.resetState();
+    this.sessionId = resolved.sessionId;
+    this.client = new TogetherClient({
+      onWelcome: (welcome) => this.onWelcome(welcome),
+      onRoomState: (state) => this.onRoomState(state),
+      onNotice: (notice) => this.notify(notice.kind, notice.text),
+      onStopped: (reason) => this.onStopped(reason),
+    });
+    this.client.connect({
+      wsUrl: resolved.wsUrl,
+      sessionId: resolved.sessionId,
+      sessionKey: resolved.guestKey,
+      displayName: this.settings.displayName || "Guest",
+      token: this.settings.bearerToken,
+    });
+  }
+
+  leave(reason = "Left session") {
+    const client = this.client;
+    // Clear local state first so the close callback's onStopped is a no-op
+    // for intentional leaves (it only reports kick/ban/server-initiated stops).
+    this.client = null;
+    this.resetState();
+    if (client) client.close(reason);
+  }
+
+  onWelcome(welcome) {
+    // Fresh (re)connection: forget the applied position so the first state
+    // after the handshake always reconciles.
+    this.lastAppliedSentAt = 0;
+    this.currentTrackId = null;
+    const pending = welcome.isPending ? " — waiting for host approval" : "";
+    this.notify("info", `Joined session${pending}`);
+  }
+
+  onStopped(reason) {
+    if (this.sessionId !== null) {
+      this.client = null;
+      this.resetState();
+      this.notify("error", reason);
+    }
+  }
+
+  onRoomState(state) {
+    this.latestRoom = state;
+    if (this.switching) return; // re-planned when the switch completes
+    this.process(state, false);
+  }
+
+  process(room, force) {
+    const local = player.snapshot();
+    const plan = planApply({
+      room,
+      local,
+      currentTrackId: this.currentTrackId,
+      resolution: this.resolution,
+      lastAppliedSentAt: this.lastAppliedSentAt,
+      force,
+    });
+    if (plan.stale) return;
+    this.lastAppliedSentAt = Math.max(this.lastAppliedSentAt, room.sentAtElapsedRealtimeMs);
+    for (const op of plan.ops) {
+      this.execute(op);
+    }
+  }
+
+  execute(op) {
+    switch (op.op) {
+      case "resolve":
+        this.executeResolve(op.track).catch((error) => this.notify("error", error.message));
+        break;
+      case "switchTrack":
+        this.executeSwitch(op).catch((error) => {
+          this.switching = false;
+          this.notify("error", `Switch failed: ${error.message}`);
+          this.replan();
+        });
+        break;
+      case "seek":
+        player.seekMs(op.targetMs);
+        break;
+      case "play":
+        player.play();
+        break;
+      case "pause":
+        player.pause();
+        break;
+      default:
+        break;
+    }
+  }
+
+  async executeResolve(track) {
+    this.resolution = { trackId: track.id, state: "pending", uri: null };
+    const stillCurrent = () =>
+      this.resolution.trackId === track.id && this.resolution.state === "pending";
+    try {
+      const result = await resolveTrack(track);
+      // The room may have moved on while we searched: a newer resolution owns
+      // the slot now — discard this result (resolveTrack already cached it).
+      if (!stillCurrent()) return;
+      this.resolution = { trackId: track.id, state: "resolved", uri: result.uri };
+      this.notify("info", `Matched: ${track.title}${result.cached ? "" : " (searched)"}`);
+    } catch (error) {
+      if (!stillCurrent()) return;
+      // Explicit unresolved state — the host keeps playing; this guest stays
+      // put and says so (never a silent desync, YUMA_RULES §1.2).
+      this.resolution = { trackId: track.id, state: "failed", uri: null };
+      this.notify("error", error.message);
+      return;
+    }
+    this.replan();
+  }
+
+  async executeSwitch(op) {
+    this.switching = true;
+    try {
+      // Already on the target uri (user was playing it, or a retry): no
+      // songchange will fire, so skip the load wait and go straight to sync.
+      if (player.snapshot().uri !== op.uri) {
+        // Attach the songchange waiter before issuing the load so a fast
+        // event cannot slip past the listener.
+        const loadedPromise = player.waitForTrack(op.uri);
+        player.playUri(op.uri);
+        const loaded = await loadedPromise;
+        if (!loaded) {
+          this.resolution = { trackId: op.trackId, state: "failed", uri: op.uri };
+          this.notify("error", "Track failed to load in Spotify");
+          return;
+        }
+      }
+      player.seekMs(op.targetMs);
+      if (!op.shouldPlay) player.pause();
+      this.currentTrackId = op.trackId;
+    } finally {
+      this.switching = false;
+    }
+    this.replan();
+  }
+
+  /** Re-plan against the newest state after async work (force: same sentAt is not stale). */
+  replan() {
+    if (this.latestRoom && this.sessionId !== null && !this.switching) {
+      this.process(this.latestRoom, true);
+    }
+  }
+}

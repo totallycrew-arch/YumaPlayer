@@ -1,0 +1,112 @@
+/*
+ * YumaPlayer (2026) | GPL-3.0 License | Contributors: see git history
+ *
+ * Settings/join UI: a Spicetify profile-menu entry opening a PopupModal form
+ * (server URL, bearer token, display name, session code) plus the shared
+ * notification channel for session events.
+ */
+
+/** Toast channel used by the whole extension. */
+export function notify(kind, text) {
+  Spicetify.showNotification(text, kind === "error", 5000);
+}
+
+/**
+ * @param {object} actions
+ * @param {() => {serverUrl: string, bearerToken: string, displayName: string}} actions.getSettings
+ * @param {(patch: object) => void} actions.saveSettings
+ * @param {(code: string) => Promise<void>} actions.join
+ * @param {() => void} actions.leave
+ * @param {() => string} actions.getStatus
+ */
+export function registerUi(actions) {
+  const item = new Spicetify.Menu.Item("Music Together…", true, () => openModal(actions));
+  Spicetify.Menu.register(item);
+}
+
+function openModal(actions) {
+  const settings = actions.getSettings();
+
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "display:flex;flex-direction:column;gap:12px;font-size:14px;";
+
+  const server = textInput("Relay server URL", settings.serverUrl, "text");
+  const token = textInput("Bearer token", settings.bearerToken, "password");
+  const name = textInput("Display name", settings.displayName, "text");
+  const code = textInput("Session code (e.g. AB12CD)", "", "text");
+
+  const status = document.createElement("div");
+  status.style.cssText = "opacity:.75;";
+  status.textContent = `Status: ${actions.getStatus()}`;
+
+  const buttons = document.createElement("div");
+  buttons.style.cssText = "display:flex;gap:8px;";
+
+  const joinBtn = button("Join session", true, async () => {
+    if (!code.value.trim()) {
+      notify("error", "Enter a session code first");
+      return;
+    }
+    actions.saveSettings({
+      serverUrl: server.value,
+      bearerToken: token.value,
+      displayName: name.value,
+    });
+    Spicetify.PopupModal.hide();
+    try {
+      await actions.join(code.value.trim());
+    } catch (error) {
+      notify("error", `Join failed: ${error.message}`);
+    }
+  });
+
+  const leaveBtn = button("Leave", false, () => {
+    actions.leave();
+    Spicetify.PopupModal.hide();
+  });
+
+  buttons.append(joinBtn, leaveBtn);
+  wrap.append(
+    labeled("Relay server URL", server),
+    labeled("Bearer token", token),
+    labeled("Display name", name),
+    labeled("Session code", code),
+    buttons,
+    status,
+  );
+
+  Spicetify.PopupModal.display({ title: "Music Together", content: wrap });
+}
+
+function labeled(text, input) {
+  const label = document.createElement("label");
+  label.style.cssText = "display:flex;flex-direction:column;gap:4px;";
+  const caption = document.createElement("span");
+  caption.style.cssText = "opacity:.7;font-size:12px;";
+  caption.textContent = text;
+  label.append(caption, input);
+  return label;
+}
+
+function textInput(placeholder, value, type) {
+  const input = document.createElement("input");
+  input.type = type;
+  input.placeholder = placeholder;
+  input.value = value;
+  input.style.cssText =
+    "background:var(--background-highlight,#282828);color:var(--text-base,#fff);" +
+    "border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:8px;font-size:14px;";
+  return input;
+}
+
+function button(text, primary, onClick) {
+  const el = document.createElement("button");
+  el.textContent = text;
+  el.style.cssText =
+    "cursor:pointer;border:none;border-radius:999px;padding:8px 16px;font-size:14px;font-weight:700;" +
+    (primary
+      ? "background:var(--spice-button,#1db954);color:#000;"
+      : "background:rgba(255,255,255,.1);color:var(--text-base,#fff);");
+  el.addEventListener("click", onClick);
+  return el;
+}

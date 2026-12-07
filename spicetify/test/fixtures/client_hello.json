@@ -1,0 +1,8 @@
+{
+  "type": "client_hello",
+  "protocolVersion": 1,
+  "sessionId": "sess-01HXYZ",
+  "sessionKey": "guest-key-abc",
+  "clientId": "spicetify-abc12345",
+  "displayName": "Guest"
+}

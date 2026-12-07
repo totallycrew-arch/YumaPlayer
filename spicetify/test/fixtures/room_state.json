@@ -1,0 +1,40 @@
+{
+  "type": "room_state",
+  "state": {
+    "sessionId": "sess-01HXYZ",
+    "hostId": "p-host",
+    "participants": [
+      { "id": "p-host", "name": "Host", "isHost": true, "isPending": false, "isConnected": true },
+      { "id": "p-guest", "name": "Guest", "isHost": false, "isPending": false, "isConnected": true }
+    ],
+    "settings": {
+      "allowGuestsToAddTracks": true,
+      "allowGuestsToControlPlayback": false,
+      "requireHostApprovalToJoin": false
+    },
+    "queue": [
+      {
+        "id": "dQw4w9WgXcQ",
+        "title": "Never Gonna Give You Up",
+        "artists": ["Rick Astley"],
+        "durationSec": 213,
+        "thumbnailUrl": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+      },
+      {
+        "id": "9bZkp7q19f0",
+        "title": "Gangnam Style",
+        "artists": ["PSY"],
+        "durationSec": 253,
+        "thumbnailUrl": "https://i.ytimg.com/vi/9bZkp7q19f0/hqdefault.jpg"
+      }
+    ],
+    "queueHash": "fixture-hash-0001",
+    "currentIndex": 0,
+    "isPlaying": true,
+    "positionMs": 65432,
+    "repeatMode": 0,
+    "shuffleEnabled": false,
+    "sentAtElapsedRealtimeMs": 123456789,
+    "lastActorId": ""
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "type": "control_request",
+  "sessionId": "sess-01HXYZ",
+  "participantId": "p-host",
+  "action": {
+    "type": "seek_to",
+    "positionMs": 65000
+  }
+}

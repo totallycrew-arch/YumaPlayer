@@ -1,0 +1,7 @@
+{
+  "type": "heartbeat_pong",
+  "sessionId": "sess-01HXYZ",
+  "pingId": 42,
+  "clientElapsedRealtimeMs": 1700000000000,
+  "serverElapsedRealtimeMs": 1700000000350
+}

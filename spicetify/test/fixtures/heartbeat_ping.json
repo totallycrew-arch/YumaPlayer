@@ -1,0 +1,6 @@
+{
+  "type": "heartbeat_ping",
+  "sessionId": "sess-01HXYZ",
+  "pingId": 42,
+  "clientElapsedRealtimeMs": 1700000000000
+}

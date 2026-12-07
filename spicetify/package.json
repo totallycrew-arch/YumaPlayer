@@ -1,0 +1,16 @@
+{
+  "name": "yuma-together",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Music Together listen-along extension for desktop Spotify (ADR-017)",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "deploy": "node build.mjs --deploy",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

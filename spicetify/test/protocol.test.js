@@ -1,0 +1,79 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  PROTOCOL_VERSION,
+  belongsToSession,
+  buildClientHello,
+  buildHeartbeatPing,
+  decodeMessage,
+} from "../src/protocol.js";
+
+const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+const load = (name) => readFileSync(join(fixturesDir, name), "utf8");
+
+test("every fixture decodes with a known type discriminator", () => {
+  const files = readdirSync(fixturesDir).filter((file) => file.endsWith(".json"));
+  assert.ok(files.length >= 6, `expected fixtures, found ${files.length}`);
+  for (const file of files) {
+    const { type } = decodeMessage(readFileSync(join(fixturesDir, file), "utf8"));
+    assert.equal(typeof type, "string");
+    assert.ok(type.length > 0, file);
+  }
+});
+
+test("client_hello builder emits exactly the fixture's field set", () => {
+  const fixture = JSON.parse(load("client_hello.json"));
+  const built = buildClientHello({
+    sessionId: fixture.sessionId,
+    sessionKey: fixture.sessionKey,
+    clientId: fixture.clientId,
+    displayName: fixture.displayName,
+  });
+  assert.deepEqual(Object.keys(built).sort(), Object.keys(fixture).sort());
+  assert.equal(built.type, "client_hello");
+  assert.equal(built.protocolVersion, PROTOCOL_VERSION);
+});
+
+test("heartbeat_ping builder emits exactly the fixture's field set", () => {
+  const fixture = JSON.parse(load("heartbeat_ping.json"));
+  const built = buildHeartbeatPing({
+    sessionId: fixture.sessionId,
+    pingId: fixture.pingId,
+    clientElapsedRealtimeMs: fixture.clientElapsedRealtimeMs,
+  });
+  assert.deepEqual(Object.keys(built).sort(), Object.keys(fixture).sort());
+  assert.equal(built.type, "heartbeat_ping");
+});
+
+test("server_welcome fixture carries role, pending flag and room settings", () => {
+  const { message } = decodeMessage(load("server_welcome.json"));
+  assert.equal(message.role, "GUEST");
+  assert.equal(message.isPending, false);
+  assert.equal(message.protocolVersion, PROTOCOL_VERSION);
+  assert.equal(typeof message.settings.requireHostApprovalToJoin, "boolean");
+});
+
+test("room_state fixture is session-filterable and carries the queue", () => {
+  const { message } = decodeMessage(load("room_state.json"));
+  assert.ok(belongsToSession(message, "sess-01HXYZ"));
+  assert.ok(!belongsToSession(message, "sess-OTHER"));
+  assert.equal(message.state.queue.length, 2);
+  assert.equal(message.state.currentIndex, 0);
+  assert.equal(message.state.lastActorId, "");
+  assert.equal(message.state.positionMs, 65432);
+});
+
+test("control_request fixture keeps the typed seek action", () => {
+  const { message } = decodeMessage(load("control_request.json"));
+  assert.equal(message.action.type, "seek_to");
+  assert.equal(message.action.positionMs, 65000);
+});
+
+test("malformed frames are rejected loudly", () => {
+  assert.throws(() => decodeMessage("{not json"));
+  assert.throws(() => decodeMessage('{"foo":1}'));
+  assert.throws(() => decodeMessage("null"));
+});
