@@ -17,21 +17,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import moe.rukamori.archivetune.BuildConfig
 import moe.rukamori.archivetune.MainActivity
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.extensions.SilentHandler
 import moe.rukamori.archivetune.extensions.mediaItems
 import moe.rukamori.archivetune.extensions.metadata
 import moe.rukamori.archivetune.extensions.toMediaItem
+import moe.rukamori.archivetune.together.DataStoreTogetherOnlineConfig
+import moe.rukamori.archivetune.together.TimberTogetherLog
 import moe.rukamori.archivetune.together.TogetherPlaybackSync
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.getAsync
 import moe.rukamori.archivetune.utils.reportException
 import timber.log.Timber
-import java.net.ConnectException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 
 /** How long the host keeps retrying after an established session drops (measured from the drop). */
@@ -114,6 +114,7 @@ internal fun MusicService.startTogetherHost(
                 hostDisplayName = displayName.trim().ifBlank { getString(R.string.app_name) },
                 initialSettings = settings,
                 hostParticipantId = togetherHostId,
+                elapsedRealtimeMs = { SystemClock.elapsedRealtime() },
             )
 
         server.onEvent = { event ->
@@ -166,24 +167,25 @@ internal fun MusicService.startTogetherHost(
     }
 }
 
-internal fun MusicService.togetherOnlineErrorMessage(t: Throwable): String {
-    if (t is moe.rukamori.archivetune.together.TogetherOnlineApiException) {
-        val code = t.statusCode
-        return when {
-            code == 404 -> getString(R.string.together_session_not_found)
-            code != null && code in 500..599 -> getString(R.string.together_server_error)
-            else -> t.message ?: getString(R.string.network_unavailable)
-        }
+internal fun MusicService.togetherOnlineErrorMessage(t: Throwable): String =
+    when (val kind = moe.rukamori.archivetune.together.classifyOnlineError(t)) {
+        moe.rukamori.archivetune.together.TogetherOnlineErrorKind.SessionNotFound ->
+            getString(R.string.together_session_not_found)
+
+        moe.rukamori.archivetune.together.TogetherOnlineErrorKind.ServerError ->
+            getString(R.string.together_server_error)
+
+        is moe.rukamori.archivetune.together.TogetherOnlineErrorKind.WithMessage -> kind.message
+
+        moe.rukamori.archivetune.together.TogetherOnlineErrorKind.ServerUnreachable ->
+            getString(R.string.together_server_unreachable)
+
+        moe.rukamori.archivetune.together.TogetherOnlineErrorKind.TimedOut ->
+            getString(R.string.together_connection_timed_out)
+
+        moe.rukamori.archivetune.together.TogetherOnlineErrorKind.Unknown ->
+            getString(R.string.network_unavailable)
     }
-    val root = generateSequence(t) { it.cause }.lastOrNull() ?: t
-    return when (root) {
-        is UnknownHostException -> getString(R.string.together_server_unreachable)
-        is ConnectException -> getString(R.string.together_server_unreachable)
-        is SocketTimeoutException -> getString(R.string.together_connection_timed_out)
-        is javax.net.ssl.SSLHandshakeException -> getString(R.string.together_server_unreachable)
-        else -> getString(R.string.network_unavailable)
-    }
-}
 
 internal fun MusicService.startTogetherOnlineHost(
     displayName: String,
@@ -200,7 +202,7 @@ internal fun MusicService.startTogetherOnlineHost(
 
         val baseUrl =
             moe.rukamori.archivetune.together.TogetherOnlineEndpoint
-                .baseUrlOrNull(dataStore)
+                .baseUrlOrNull(DataStoreTogetherOnlineConfig(dataStore))
         if (baseUrl == null) {
             scope.launch(SilentHandler) {
                 togetherSessionState.value =
@@ -214,7 +216,7 @@ internal fun MusicService.startTogetherOnlineHost(
 
         val togetherToken =
             moe.rukamori.archivetune.together.TogetherOnlineEndpoint
-                .bearerTokenOrNull(dataStore)
+                .bearerTokenOrNull(DataStoreTogetherOnlineConfig(dataStore), BuildConfig.TOGETHER_BEARER_TOKEN)
         if (togetherToken == null) {
             scope.launch(SilentHandler) {
                 togetherSessionState.value =
@@ -259,6 +261,8 @@ internal fun MusicService.startTogetherOnlineHost(
                 initialSettings = created.settings,
                 clientId = getOrCreateTogetherClientId(),
                 bearerToken = togetherToken,
+                log = TimberTogetherLog(),
+                onError = { reportException(it) },
             )
 
         onlineHost.onEvent = { event ->
@@ -437,6 +441,8 @@ internal fun MusicService.joinTogether(
             moe.rukamori.archivetune.together.TogetherClient(
                 ioScope,
                 clientId = getOrCreateTogetherClientId(),
+                log = TimberTogetherLog(),
+                elapsedRealtimeMs = { SystemClock.elapsedRealtime() },
             )
         togetherClient = client
         togetherClock =
@@ -651,7 +657,7 @@ internal fun MusicService.joinTogetherOnline(
 
         val baseUrl =
             moe.rukamori.archivetune.together.TogetherOnlineEndpoint
-                .baseUrlOrNull(dataStore)
+                .baseUrlOrNull(DataStoreTogetherOnlineConfig(dataStore))
         if (baseUrl == null) {
             scope.launch(SilentHandler) {
                 togetherSessionState.value =
@@ -665,7 +671,7 @@ internal fun MusicService.joinTogetherOnline(
 
         val togetherToken =
             moe.rukamori.archivetune.together.TogetherOnlineEndpoint
-                .bearerTokenOrNull(dataStore)
+                .bearerTokenOrNull(DataStoreTogetherOnlineConfig(dataStore), BuildConfig.TOGETHER_BEARER_TOKEN)
         if (togetherToken == null) {
             scope.launch(SilentHandler) {
                 togetherSessionState.value =
@@ -699,6 +705,8 @@ internal fun MusicService.joinTogetherOnline(
                 ioScope,
                 clientId = getOrCreateTogetherClientId(),
                 bearerToken = togetherToken,
+                log = TimberTogetherLog(),
+                elapsedRealtimeMs = { SystemClock.elapsedRealtime() },
             )
         togetherClient = client
         togetherClock =

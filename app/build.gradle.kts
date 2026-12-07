@@ -399,6 +399,7 @@ implementation(libs.androidx.foundation.layout)
     implementation(project(":morideobfuscator"))
     implementation(project(":morideobfuscator-quickjs"))
     implementation(project(":cipher-api"))
+    implementation(project(":together"))
 
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)

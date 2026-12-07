@@ -21,6 +21,8 @@ Each record captures the context, decision, rationale, and consequences of a key
 - **[ADR-012](#adr-012-room-persistence-extracted-into-database-module)** — Room Persistence Extracted into `:database` Module
 - **[ADR-013](#adr-013-dual-player-crossfade-engine)** — Dual-Player Crossfade Engine
 - **[ADR-014](#adr-014-playback-monolith-decomposition--subsystem-coordinator-architecture)** — Playback Monolith Decomposition & Subsystem Coordinator Architecture
+- **[ADR-015](#adr-015-compose-multiplatform-desktop-target--vlcj-playback)** — Compose Multiplatform Desktop Target & vlcj Playback
+- **[ADR-016](#adr-016-together-protocol-extracted-into-together-module)** — Together Protocol Extracted into `:together` Module
 
 ---
 
@@ -216,4 +218,35 @@ Each record captures the context, decision, rationale, and consequences of a key
 - **Consequences:**
   - *Positive:* Strict SRP compliance, isolation of mutable state into explicit owners, elimination of recursion risks, clear boundaries between service lifecycle and playback engine, significantly reduced cognitive load.
   - *Negative:* Increased file count under `playback/`, requiring disciplined usage of holder interfaces.
+
+---
+
+## ADR-015: Compose Multiplatform Desktop Target & vlcj Playback
+
+- **Status:** Accepted (2026-12-06)
+- **Context:** YumaPlayer is Android-only. A desktop companion is wanted for Music Together online-relay listen-along (host playlists from the PC, or listen along to a session from the PC). A web version is not viable: browser CORS blocks direct YouTube/Spotify stream resolution and no browser equivalent of the playback pipeline exists. The desktop must reuse the existing pure-JVM networking/protocol modules without forking them.
+- **Decision:**
+  1. Add a Windows-first **`:desktop`** module built with **Compose Multiplatform** (Kotlin/JVM, `org.jetbrains.compose` 1.13.0), in the same repository; the Android app remains untouched behaviorally.
+  2. Playback on desktop uses **vlcj 4.12.1** (VLC backend) behind a desktop player-engine abstraction. ADR-004 (Media3 exclusive engine) remains in force for Android only; Media3 is not used on desktop.
+  3. Desktop DI uses **Koin 4.2.2**; Android keeps Hilt. Desktop settings persist to a properties file; no Room/Hilt/WorkManager on desktop.
+  4. Scope is **online relay only** initially; LAN sessions (embedded `TogetherServer`) are deferred but their code moves with the shared protocol module.
+- **Consequences:**
+  - *Positive:* Reuses ~all protocol, InnerTube, Spotify, and FLAC JVM code; single repository; no CORS/-proxy infrastructure.
+  - *Negative:* Two UI stacks to maintain (Jetpack Compose Android vs. Compose Multiplatform desktop); vlcj requires a VLC 3.x runtime; desktop cannot share `MusicService`/queue orchestration and needs its own sync layer.
+
+---
+
+## ADR-016: Together Protocol Extracted into `:together` Module
+
+- **Status:** Accepted (2026-12-06)
+- **Context:** The Music Together implementation lives in `:app` (`together/` package, 15 files). Twelve of those files are pure Kotlin (Ktor + kotlinx-serialization + coroutines); only `MusicTogetherRepository`, `MusicTogetherUseCases`, and `MusicTogetherViewModel` touch Android APIs (Hilt, `Context`, `DataStore`, `MusicService`). A desktop client must reuse this protocol code verbatim — duplicating it would violate `YUMA_RULES.md` §1 (No Duplicate Implementations) and risk protocol drift between platforms.
+- **Decision:**
+  1. Extract the 12 pure files into a new pure-JVM module **`:together`**, keeping the package name `moe.rukamori.archivetune.together` so `:app` needs no import changes.
+  2. Break the remaining Android seams: `TogetherOnlineEndpoint` reads/writes through a `TogetherOnlineConfigStore` interface (DataStore-backed implementation stays in `:app`; the build-time bearer token becomes an explicit parameter); `TogetherOnlineHost` receives an injected `onError` reporter instead of `utils.reportException`; Timber logging in `TogetherClient`/`TogetherOnlineHost` is replaced by an injected `TogetherLog` (`:app` wires `TimberTogetherLog`, preserving current diagnostics); and the two `SystemClock.elapsedRealtime()` reads become an injected `elapsedRealtimeMs: () -> Long` clock (JVM `System.nanoTime` default; `:app` passes `SystemClock` at its construction sites so Android behavior is unchanged).
+  3. Strip `@Immutable` from wire models in `:together` — no Composable consumes them directly (`:app` ViewModels map to UiModels that keep their own `@Immutable`).
+  4. Widen `TogetherPlaybackSync`, `TogetherGuestPlaybackPlanner`, `TogetherGuestOp`, and `TogetherOnlineHost.connectionFailureMessage` from `internal` to `public` (consumed cross-module from `:app` `playback/`).
+  5. The three Android-coupled files remain in `:app`.
+- **Consequences:**
+  - *Positive:* One protocol implementation shared by Android and desktop; endpoint logic unit-testable without Android; `:together` testable headless.
+  - *Negative:* Split package across `:app` and `:together` (legal on the JVM classpath, but R8 keep rules must stay package-scoped); `:app` gains one more module dependency; cross-module API surface of the protocol package widens.
 

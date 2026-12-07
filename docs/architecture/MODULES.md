@@ -16,14 +16,14 @@ This document serves as the official reference for the modular structure of Yuma
 
 ## 2. Architecture & Category Hierarchy
 
-YumaPlayer consists of **22 Gradle modules** (SSoT: `settings.gradle.kts` — `:app`, `:designsystem`, `:database`, `:core`, `:core:innertube`, `:core:audio-dsp`, `:lyrics:*` ×6, `:spotifycore`, `:shazamkit`, `:canvas`, `:lastfm`, `:flaccore`, `:addons`, `:moriextractor`, `:morideobfuscator`, `:morideobfuscator-quickjs`, `:cipher-api`). Dependencies point inward toward shared core abstractions. There are no `:feature:*`, `:service:*`, `:core:model`, `:core:domain`, `:core:data`, or `:data` modules — those names are reserved for a possible future split (see §6).
+YumaPlayer consists of **24 Gradle modules** (SSoT: `settings.gradle.kts` — `:app`, `:designsystem`, `:database`, `:core`, `:core:innertube`, `:core:audio-dsp`, `:lyrics:*` ×6, `:spotifycore`, `:shazamkit`, `:canvas`, `:lastfm`, `:flaccore`, `:addons`, `:moriextractor`, `:morideobfuscator`, `:morideobfuscator-quickjs`, `:cipher-api`, `:together`, `:desktop`). Dependencies point inward toward shared core abstractions. There are no `:feature:*`, `:service:*`, `:core:model`, `:core:domain`, `:core:data`, or `:data` modules — those names are reserved for a possible future split (see §6).
 
 ```
-                 ┌──────────────┐
-                 │    :app      │ (Composition Root: UI, playback, domain, DI)
-                 └──────┬───────┘
-                        │
- ┌──────────────────────┼──────────────────────────────────┐
+                 ┌──────────────┐      ┌──────────────┐
+                 │    :app      │      │  :desktop    │ (CMP composition root: UI, DI, relay controller)
+                 └──────┬───────┘      └──────┬───────┘
+                        │                     │
+ ┌──────────────────────┼─────────────────────┴────────────────────────┐
  ▼                      ▼                                  ▼
 ┌──────────────┐ ┌──────────────┐ ┌───────────────────────────────────────┐
 │:designsystem │ │  :database   │ │ Integrations & Lyrics                 │
@@ -36,6 +36,7 @@ YumaPlayer consists of **22 Gradle modules** (SSoT: `settings.gradle.kts` — `:
                           │  :core + :core:innertube + :core:audio-dsp │
                           │   (shared logic, InnerTube API client,     │
                           │    playback DSP/math, packed models)       │
+                          │  :together (Music Together protocol)       │
                           └──────────────────────┬─────────────────────┘
                                                  ▼
                           ┌────────────────────────────────────────────┐
@@ -53,6 +54,11 @@ YumaPlayer consists of **22 Gradle modules** (SSoT: `settings.gradle.kts` — `:
 - **`:app`**
   - **Responsibility:** Application entry point, Hilt composition root (`di/AppModule.kt`, `di/NetworkModule.kt`, `di/RepositoryModule.kt`), navigation graph, all Compose screens (`ui/screens/`, `ui/player/player_0/`), background playback subsystem (`playback/MusicService.kt` coordinator + subsystem holders under `playback/audio/`, `engine/`, `session/`, `host/`, resolvers, queue orchestrator, `discord/`, `history/`), colocated domain packages (UseCases, repositories under `artist/`, `search/`, `library/`, `spotify/`, …), and ViewModels.
   - **Rule:** Composition root. No other module may depend on `:app`.
+
+### 🖥️ Desktop Client
+- **`:desktop`** (Kotlin/JVM, Compose Multiplatform; deps: `:together`, CMP, Koin, kotlinx-serialization, coroutines; vlcj arrives in Phase 3)
+  - **Responsibility:** Windows-first desktop composition root (ADR-015): `Main.kt`/`App.kt` entry + routing, Koin wiring (`di/DesktopModule.kt`), online-relay session lifecycle (`session/RelaySessionController.kt`, `session/RelayEventHandlers.kt`), desktop platform seams (`config/` properties-file store + `DesktopSecrets`, `log/DesktopTogetherLog`), and the Compose UI (`ui/HomeScreen.kt`, `ui/SessionScreen.kt`, `ui/SessionCards.kt`, `ui/UiCommon.kt`).
+  - **Rule:** Second composition root, isolated — no module may depend on `:desktop`; it depends only on shared modules (`:together`, later `:core:innertube`/`:spotifycore`/`:flaccore`). Android behavior must stay untouched (ADR-015).
 
 ### 🎨 Design System
 - **`:designsystem`**
@@ -78,6 +84,7 @@ YumaPlayer consists of **22 Gradle modules** (SSoT: `settings.gradle.kts` — `:
 - **`:core`** — Shared pure-Kotlin logic: `core/common/math/` (`lerp3`, palette/color/image math), `core/model/packed/` models.
 - **`:core:innertube`** — InnerTube API client for YouTube Music (`InnerTube.kt`, `YouTube.kt` facade, `utils/`, `pages/`, `models/`, `proxy/`).
 - **`:core:audio-dsp`** (`namespace moe.rukamori.archivetune.audiodsp`, Android library, deps: `media3-common`/`media3`, `org.json`, `timber`, `kotlinx-coroutines-core` only) — Playback DSP single home: models (`AutomixModels`, `TrackAnalysisResult`, `FloatChunkList`), planner + math (`TransitionPlanner`, `MusicServiceCrossfadeMath`), constants (`CrossfadeConstants`), Media3 DSP (`DjFilterAudioProcessor`), forwarding set (`DualForwardingPlayer`, `PlayerRole`, role holder, `shouldUseLegacyPath`), deck interfaces (`AudioDeck`, `DeckController`), config/store DTOs (`CrossfadeConfig`, `CrossfadeTarget`, `AnalysisStore`).
+- **`:together`** (pure JVM, deps: Ktor client/server + kotlinx-serialization + coroutines only) — Music Together shared protocol (ADR-016): wire models, JSON codec, guest planner + playback-sync math, REST/WS clients (`TogetherOnlineApi`, `TogetherClient`, `TogetherOnlineHost`), online endpoint resolution (`TogetherOnlineEndpoint`), and the LAN `TogetherServer`. Consumed by `:app` and the desktop client; platform seams are `TogetherOnlineConfigStore`, `TogetherLog`, and the injected elapsed-realtime clock (`DefaultElapsedRealtimeMs`).
 - **Responsibility:** Shared domain abstractions, common models, and application-wide utilities.
 - **Rule:** Single source of truth for shared contracts; `:core` stays free of Android UI imports. Playback DSP lives only in `:core:audio-dsp` — no DSP/math duplicates in `:app` (only typealias-compat shims where noted); no `:database`, Hilt-app, DataStore-keys, or Compose imports in `:core:audio-dsp`.
 
@@ -94,11 +101,12 @@ YumaPlayer consists of **22 Gradle modules** (SSoT: `settings.gradle.kts` — `:
 
 | Category / Layer | Allowed Dependencies | Forbidden Dependencies |
 | :--- | :--- | :--- |
-| **Application Root** (`:app`) | `:designsystem`, `:database`, `:core`, `:core:innertube`, `:core:audio-dsp`, Integrations, `:lyrics:*`, low-level engines | None (Root container) |
+| **Application Root** (`:app`) | `:designsystem`, `:database`, `:core`, `:core:innertube`, `:core:audio-dsp`, `:together`, Integrations, `:lyrics:*`, low-level engines | None (Root container) |
+| **Desktop Client** (`:desktop`) | `:together`, CMP/Koin/kotlinx-serialization/coroutines (Phase 3+: `:core:innertube`, `:spotifycore`, `:flaccore`, vlcj) | `:app`, `:designsystem`, `:database`, Hilt, Android framework APIs, Compose-Android artifacts |
 | **Design System** (`:designsystem`) | Design/token dependencies only | `:app`, `:database`, business logic, data sources |
 | **Persistence** (`:database`) | Internal Room/KSP dependencies only | `:app`, `:designsystem`, network clients |
 | **Integrations & Lyrics** | `:core` (+ `:database`/`network` only via domain interfaces where applicable) | `:app`, `:designsystem`, direct dependencies between independent integration modules |
-| **Core Infrastructure** (`:core`, `:core:innertube`, `:core:audio-dsp`) | `:core:audio-dsp` → `media3`, `org.json`, `timber`, `coroutines` only; `:core:innertube` → `:moriextractor`, `:morideobfuscator` | `:app`, `:designsystem`, `:database`, Integrations, `:lyrics:*`, Hilt-app, DataStore-keys, Compose |
+| **Core Infrastructure** (`:core`, `:core:innertube`, `:core:audio-dsp`, `:together`) | `:core:audio-dsp` → `media3`, `org.json`, `timber`, `coroutines` only; `:core:innertube` → `:moriextractor`, `:morideobfuscator`; `:together` → Ktor, kotlinx-serialization, coroutines only | `:app`, `:designsystem`, `:database`, Integrations, `:lyrics:*`, Hilt-app, DataStore-keys, Compose, Android framework APIs |
 | **Low-Level Engines** | Internal utility dependencies only | Higher-level modules (`:core`, `:app`, etc.) |
 
 ---

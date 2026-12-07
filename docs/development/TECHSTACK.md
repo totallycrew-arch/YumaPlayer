@@ -33,6 +33,18 @@ In case of conflict between this file and code, this file takes precedence. In c
 | Serialization | Kotlinx Serialization | DTOs must carry `@Serializable` / `@Keep` for R8 |
 | DI | Hilt (composition root in `:app`) | No Service Locator, no manual singletons |
 
+## 2b. Desktop Stack (ADR-015, approved 2026-12-06)
+
+Applies to the `:desktop` module only (Windows-first Compose Multiplatform companion). Android is unaffected.
+
+| Category | Technology | Notes |
+| :--- | :--- | :--- |
+| UI | Compose Multiplatform (`org.jetbrains.compose` 1.13.0, Kotlin/JVM) | Desktop-only; Android keeps Jetpack Compose + Material 3 |
+| Playback | vlcj 4.12.1 (VLC 3.x runtime) | Desktop counterpart of ADR-004; Media3 is never used on desktop |
+| DI | Koin 4.2.2 | Desktop-only; Android keeps Hilt |
+| Shared protocol | `:together` module (ADR-016) | Ktor + kotlinx-serialization, zero Android/Compose imports |
+| Settings | Properties file (no Room/DataStore) | Server address/token keys mirror `TOGETHER_SELF_HOSTING.md` §1 |
+
 ## 3. Blacklist — Strictly Forbidden
 
 | Forbidden | Reason | Replacement |
