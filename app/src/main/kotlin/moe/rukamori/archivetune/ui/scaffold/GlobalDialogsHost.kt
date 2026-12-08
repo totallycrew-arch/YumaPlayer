@@ -68,8 +68,6 @@ import moe.rukamori.archivetune.constants.AppBarHeight
 import moe.rukamori.archivetune.constants.HasPressedStarKey
 import moe.rukamori.archivetune.constants.LaunchCountKey
 import moe.rukamori.archivetune.constants.RemindAfterKey
-import moe.rukamori.archivetune.constants.UpdateChannel
-import moe.rukamori.archivetune.defaultUpdateChannel
 import moe.rukamori.archivetune.innertube.models.SongItem
 import moe.rukamori.archivetune.network.NetworkBannerUiState
 import moe.rukamori.archivetune.storage.BackupCategory
@@ -86,14 +84,28 @@ import moe.rukamori.archivetune.ui.main.LocalDownloadUtil
 import moe.rukamori.archivetune.ui.main.LocalPlayerConnection
 import moe.rukamori.archivetune.ui.menu.YouTubeSongMenu
 import moe.rukamori.archivetune.ui.screens.settings.UpdateReleaseSheet
+import moe.rukamori.archivetune.ui.state.UpdateState
 import moe.rukamori.archivetune.ui.utils.sendRemoveDownloads
 import moe.rukamori.archivetune.utils.UpdateNotificationManager
-import moe.rukamori.archivetune.utils.Updater
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.reportException
-import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
+
+private data class PendingUpdate(
+    val versionName: String,
+    val updateUrl: String,
+    val imageUrl: String?,
+    val notes: String?,
+)
+
+private fun UpdateState.toPendingUpdate(): PendingUpdate? = when (this) {
+    is UpdateState.SoftUpdate ->
+        if (isOverlayDismissed) null else PendingUpdate(versionName, updateUrl, imageUrl, changelog)
+    is UpdateState.CriticalUpdate ->
+        if (isOverlayDismissed) null else PendingUpdate(versionName, updateUrl, imageUrl, changelog)
+    UpdateState.NoUpdate -> null
+}
 
 @Composable
 fun BoxScope.GlobalDialogsHost(
@@ -102,9 +114,9 @@ fun BoxScope.GlobalDialogsHost(
     pendingBackupRestoreUri: Uri?,
     onDismissBackupRestore: () -> Unit,
     splashDone: Boolean,
+    updateState: UpdateState = UpdateState.NoUpdate,
     shouldShowTopBar: Boolean = false,
     topInset: Dp = WindowInsets.systemBars.asPaddingValues().calculateTopPadding(),
-    updateChannel: UpdateChannel = defaultUpdateChannel,
     coroutineScope: CoroutineScope = rememberCoroutineScope(),
 ) {
     val playerConnection = LocalPlayerConnection.current
@@ -182,59 +194,19 @@ fun BoxScope.GlobalDialogsHost(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
-    var latestVersionName by remember { mutableStateOf(BuildConfig.VERSION_NAME) }
-    var latestUpdateChannel by remember { mutableStateOf(defaultUpdateChannel) }
-    var latestImageUrl by remember { mutableStateOf<String?>(null) }
-    var releaseNotes by remember { mutableStateOf<String?>(null) }
     var showUpdateSheet by remember { mutableStateOf(false) }
+    val pendingUpdate = updateState.toPendingUpdate()
 
     LaunchedEffect(Unit) {
         while (playerConnection == null) {
             delay(100.milliseconds)
         }
         SplashGate.awaitSplashDone(5000L)
-        delay(2000L)
-        if (
-            System.currentTimeMillis() - Updater.lastCheckTime > 1.days.inWholeMilliseconds
-        ) {
-            val isCanary =
-                BuildConfig.VERSION_NAME.startsWith("canary.") ||
-                    BuildConfig.NIGHTLY_BUILD_HASH.isNotBlank()
-            val targetChannel = if (isCanary) UpdateChannel.DAILY_NIGHTLY else UpdateChannel.STABLE
-            val releaseResult =
-                if (targetChannel == UpdateChannel.DAILY_NIGHTLY) {
-                    Updater.getLatestCanaryReleaseInfo()
-                } else {
-                    Updater.getLatestReleaseInfo()
-                }
-            releaseResult.onSuccess { release ->
-                val versionName =
-                    if (targetChannel == UpdateChannel.DAILY_NIGHTLY) {
-                        Updater.getCanaryReleaseVersionName(release)
-                    } else {
-                        Updater.getReleaseVersionName(release)
-                    }
-                if (Updater.isUpdateAvailable(versionName, BuildConfig.VERSION_NAME)) {
-                    latestUpdateChannel = targetChannel
-                    latestImageUrl = release.imageUrl
-                    releaseNotes = release.body
-                    latestVersionName = versionName
-                }
-            }
-        }
         UpdateNotificationManager.checkForUpdates(context)
     }
 
-    LaunchedEffect(latestVersionName, latestUpdateChannel, updateChannel, splashDone) {
-        val isCanary =
-            BuildConfig.VERSION_NAME.startsWith("canary.") ||
-                BuildConfig.NIGHTLY_BUILD_HASH.isNotBlank()
-        val expectedChannel = if (isCanary) UpdateChannel.DAILY_NIGHTLY else UpdateChannel.STABLE
-        if (
-            splashDone &&
-            latestUpdateChannel == expectedChannel &&
-            Updater.isUpdateAvailable(latestVersionName, BuildConfig.VERSION_NAME)
-        ) {
+    LaunchedEffect(pendingUpdate, splashDone) {
+        if (splashDone && pendingUpdate != null) {
             showUpdateSheet = true
         }
     }
@@ -321,9 +293,9 @@ fun BoxScope.GlobalDialogsHost(
     UpdateReleaseSheet(
         visible = showUpdateSheet,
         onDismiss = { showUpdateSheet = false },
-        version = latestVersionName,
-        imageUrl = latestImageUrl,
-        notes = releaseNotes,
+        version = pendingUpdate?.versionName,
+        imageUrl = pendingUpdate?.imageUrl,
+        notes = pendingUpdate?.notes,
         useInAppUpdateInstaller = BuildConfig.DISTRIBUTION.equals("gms", ignoreCase = true),
         onDownloadOrInstall = {
             showUpdateSheet = false
@@ -333,15 +305,9 @@ fun BoxScope.GlobalDialogsHost(
                 }
             } else {
                 val releaseUrl =
-                    if (latestUpdateChannel == UpdateChannel.DAILY_NIGHTLY) {
-                        Updater.getLatestCanaryDownloadUrl().ifBlank {
-                            "https://github.com/totallycrew-arch/YumaPlayer/releases"
-                        }
-                    } else {
-                        Updater.getLatestDownloadUrl().ifBlank {
-                            "https://github.com/totallycrew-arch/YumaPlayer/releases"
-                        }
-                    }
+                    pendingUpdate?.updateUrl?.ifBlank {
+                        "https://github.com/totallycrew-arch/YumaPlayer/releases"
+                    } ?: "https://github.com/totallycrew-arch/YumaPlayer/releases"
                 try {
                     uriHandler.openUri(releaseUrl)
                 } catch (_: Exception) {

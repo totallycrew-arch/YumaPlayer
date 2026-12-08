@@ -234,9 +234,9 @@ fun ScaffoldShell(
                             pendingBackupRestoreUri = pendingBackupRestoreUri,
                             onDismissBackupRestore = onClearPendingBackupRestoreUri,
                             splashDone = splashDone,
+                            updateState = appState.updateState,
                             shouldShowTopBar = appState.shouldShowTopBar,
                             topInset = appState.topInset,
-                            updateChannel = updateChannel,
                             coroutineScope = appState.coroutineScope,
                         )
                     }
