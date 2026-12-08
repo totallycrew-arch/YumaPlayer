@@ -60,9 +60,11 @@ Logic lives in `src/control.js` (pure, Android-mirrored constants) and
 
 ## Hosting
 
-Profile menu → **Music Together…** → *Host session* (tick **Require approval
-before guests join** to gate entry — it is fixed at creation time, because the
-relay decides pending at hello). The modal re-opens onto the hosting panel:
+Profile menu → **Music Together…** → set the **Host settings** (*guests can
+control playback*, *guests can add tracks*, *require approval before guests
+join*) → *Host session*. Approval is fixed at creation time, because the relay
+decides pending at hello; the other two remain changeable from the panel. The
+modal re-opens onto the hosting panel:
 
 - **Session code** + *Copy* — what guests join with.
 - **Live toggles** — *guests can control playback* and *guests can add tracks*
@@ -79,8 +81,11 @@ Behaviour:
   comparison when it is blank, so no md5 is ported.
 - **Guest requests** — `control_request`/`add_track_request` are gated by the
   room settings, then mapped against the live queue and applied to the local
-  player. Adds use an anchored `insertIntoQueue`: PLAY_NEXT goes before the
-  first up-next track, ADD_TO_QUEUE after the last.
+  player. Track ids are compared canonically (`canonicalTrackId`), so an
+  Android guest's `spotify:<id>`/`spotify:track:<id>` echo still lands on the
+  bare room id; a `spotify:<id>` add maps straight to its Spotify uri. Adds use
+  an anchored `insertIntoQueue`: PLAY_NEXT goes before the first up-next track,
+  ADD_TO_QUEUE after the last.
 - **Repeat** — Spotify's `0/1/2` (off/all/one) and media3's `0/1/2`
   (off/one/all) disagree about 1 and 2, so the wire value is swapped both ways.
 - **Roles are exclusive** — hosting ends a guest session (with a toast) and

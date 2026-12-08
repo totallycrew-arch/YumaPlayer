@@ -6,6 +6,7 @@ import {
   buildParticipants,
   buildQueue,
   buildRoomState,
+  canonicalTrackId,
   directSpotifyUri,
   guestAddEnabled,
   guestControlEnabled,
@@ -124,6 +125,22 @@ test("directSpotifyUri accepts base62 ids and rejects everything else", () => {
   assert.equal(directSpotifyUri(""), null);
   assert.equal(directSpotifyUri(undefined), null);
   assert.equal(directSpotifyUri(`${TRACK_A}!`), null);
+});
+
+test("directSpotifyUri maps Android placeholder ids onto the track uri", () => {
+  assert.equal(directSpotifyUri(`spotify:${TRACK_A}`), `spotify:track:${TRACK_A}`);
+  assert.equal(directSpotifyUri(`spotify:track:${TRACK_A}`), `spotify:track:${TRACK_A}`);
+  assert.equal(directSpotifyUri(` spotify:${TRACK_A} `), `spotify:track:${TRACK_A}`);
+});
+
+test("canonicalTrackId compares every wire id form by track identity", () => {
+  assert.equal(canonicalTrackId(TRACK_A), TRACK_A);
+  assert.equal(canonicalTrackId(` spotify:${TRACK_A} `), TRACK_A);
+  assert.equal(canonicalTrackId(`spotify:track:${TRACK_A}`), TRACK_A);
+  assert.equal(canonicalTrackId("dQw4w9WgXcQ"), "dQw4w9WgXcQ"); // YouTube id unchanged
+  assert.equal(canonicalTrackId(""), "");
+  assert.equal(canonicalTrackId(undefined), "");
+  assert.equal(canonicalTrackId(42), "");
 });
 
 test("actor attribution holds for the window then falls back to the host", () => {
@@ -265,6 +282,23 @@ test("seek_to_track jumps to a queued track and seeks when it is the current one
   });
   assert.equal(mapControlAction({ type: "seek_to_track", trackId: "unknown", positionMs: 0 }, snap, true), null);
   assert.equal(mapControlAction({ type: "seek_to_track", trackId: "  ", positionMs: 0 }, snap, true), null);
+});
+
+test("seek_to_track matches Android placeholder and uri id forms", () => {
+  const snap = snapshot();
+  // Android guests echo their local media id (`spotify:<id>`); Spicetify
+  // guests echo the bare room id. Both must locate the same queue entry.
+  assert.deepEqual(mapControlAction({ type: "seek_to_track", trackId: `spotify:${TRACK_D}`, positionMs: 0 }, snap, true), {
+    op: "jump",
+    uri: `spotify:track:${TRACK_D}`,
+    uid: `uid-${TRACK_D}`,
+    positionMs: 0,
+    shouldPlay: true,
+  });
+  assert.deepEqual(mapControlAction({ type: "seek_to_track", trackId: `spotify:track:${TRACK_B}`, positionMs: 900 }, snap, true), {
+    op: "seek",
+    positionMs: 900,
+  });
 });
 
 test("seek_to_index addresses the room queue with Android's coercion rules", () => {

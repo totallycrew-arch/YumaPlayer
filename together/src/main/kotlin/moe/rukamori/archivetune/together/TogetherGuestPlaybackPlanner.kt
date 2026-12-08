@@ -31,7 +31,11 @@ object TogetherGuestPlaybackPlanner {
         val shouldRequestPlay = playWhenReady && !roomState.isPlaying
         val safePos = positionMs.coerceAtLeast(0L)
 
-        val existsInHostQueue = roomState.queue.any { it.id == trackId }
+        // The host queue carries the host's id form (bare Spotify ids from a
+        // Spicetify host, placeholder ids from an Android host); compare the
+        // canonical track identity so a tap on a track already queued is a
+        // seek instead of a duplicate add.
+        val existsInHostQueue = roomState.queue.any { TogetherTrackIds.matches(it.id, trackId) }
         return when {
             existsInHostQueue -> {
                 buildList {

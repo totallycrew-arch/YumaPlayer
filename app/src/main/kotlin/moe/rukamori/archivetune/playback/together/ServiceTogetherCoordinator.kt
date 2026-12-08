@@ -17,6 +17,7 @@ import moe.rukamori.archivetune.extensions.toMediaItem
 import moe.rukamori.archivetune.playback.host.ServiceConfigCollector
 import moe.rukamori.archivetune.playback.queues.ListQueue
 import moe.rukamori.archivetune.playback.queues.Queue
+import moe.rukamori.archivetune.spotify.SpotifyPlaceholders
 import moe.rukamori.archivetune.together.AddTrackMode
 import moe.rukamori.archivetune.together.ControlAction
 import moe.rukamori.archivetune.together.TogetherPlaybackSync
@@ -25,6 +26,7 @@ import moe.rukamori.archivetune.together.TogetherRoomSettings
 import moe.rukamori.archivetune.together.TogetherRoomState
 import moe.rukamori.archivetune.together.TogetherSessionState
 import moe.rukamori.archivetune.together.TogetherTrack
+import moe.rukamori.archivetune.together.TogetherTrackIds
 import moe.rukamori.archivetune.utils.md5
 // How long a guest's control request keeps attribution in the broadcast room state.
 // Covers apply → next broadcast (BroadcastIntervalMs = 500ms) with margin, while
@@ -113,10 +115,14 @@ internal class ServiceTogetherCoordinator(
                 is ControlAction.SeekToTrack -> {
                     val trackId = action.trackId.trim()
                     if (trackId.isNotBlank()) {
+                        // Guests may echo the id in their own form (bare Spotify
+                        // id from a Spicetify guest, placeholder from an Android
+                        // one); match on the canonical track identity.
                         val idx =
                             player.mediaItems.indexOfFirst {
                                 val metaId = it.metadata?.id
-                                it.mediaId == trackId || metaId == trackId
+                                TogetherTrackIds.matches(it.mediaId, trackId) ||
+                                    TogetherTrackIds.matches(metaId, trackId)
                             }
                         if (idx >= 0 && idx < player.mediaItemCount) {
                             player.seekTo(idx, action.positionMs.coerceAtLeast(0L))
@@ -152,7 +158,11 @@ internal class ServiceTogetherCoordinator(
         track: TogetherTrack,
         mode: AddTrackMode,
     ) {
-        val mediaItem = track.toMediaMetadata().toMediaItem()
+        val metadata = track.toMediaMetadata()
+        // A guest's track may be absent from this device's library; keep its
+        // source metadata so placeholder resolution can still find a stream.
+        SpotifyPlaceholders.register(listOf(metadata))
+        val mediaItem = metadata.toMediaItem()
         withContext(Dispatchers.Main) {
             when (mode) {
                 AddTrackMode.PLAY_NEXT -> delegate.playNext(listOf(mediaItem))
@@ -212,7 +222,8 @@ internal class ServiceTogetherCoordinator(
             val mismatch =
                 (pending.desiredIsPlaying != null && state.isPlaying != pending.desiredIsPlaying) ||
                     (pending.desiredIndex != null && state.currentIndex != pending.desiredIndex) ||
-                    (pending.desiredTrackId != null && currentTrackId != pending.desiredTrackId)
+                    (pending.desiredTrackId != null &&
+                        !TogetherTrackIds.matches(currentTrackId, pending.desiredTrackId))
             if (now >= pending.expiresAtElapsedMs) {
                 if ((pending.desiredIndex != null || pending.desiredTrackId != null) &&
                     now - pending.requestedAtElapsedMs >= 1200L &&
@@ -257,8 +268,13 @@ internal class ServiceTogetherCoordinator(
                     SystemClock.elapsedRealtime(),
                 )
             try {
-                val desiredItems = state.queue.map { it.toMediaMetadata().toMediaItem() }
-                val desiredIds = state.queue.map { it.id }
+                // Map the wire ids onto local media ids once, keep the source
+                // metadata for placeholder resolution, and compare the same
+                // form against the player below (the host may send bare ids).
+                val desiredMetadata = state.queue.map { it.toMediaMetadata() }
+                SpotifyPlaceholders.register(desiredMetadata)
+                val desiredItems = desiredMetadata.map { it.toMediaItem() }
+                val desiredIds = desiredMetadata.map { it.id }
                 val desiredHash = state.queueHash
                 val localIds = player.mediaItems.mapNotNull { it.metadata?.id ?: it.mediaId }.filter { it.isNotBlank() }
                 val localHash =

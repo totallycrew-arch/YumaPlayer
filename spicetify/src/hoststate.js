@@ -51,13 +51,26 @@ export function guestAddEnabled(settings) {
 }
 
 /**
- * Direct uri for a track id a guest asked to add: PC guests send Spotify
- * base62 ids (the id is the uri), Android guests send 11-char YouTube ids
- * that need a metadata search instead (host.js falls back to resolveTrack).
- * @returns {string|null}
+ * Canonical track identity for wire-id comparisons: the Spicetify host sends
+ * bare base62 ids, an Android host sends `spotify:<id>`, and guests echo
+ * `spotify:<id>`/`spotify:track:<id>`/bare ids — both sides match through
+ * this helper. YouTube ids (11 chars) pass through untouched.
+ */
+export function canonicalTrackId(trackId) {
+  if (typeof trackId !== "string") return "";
+  let id = trackId.trim();
+  if (id.startsWith(TRACK_URI_PREFIX)) id = id.slice(TRACK_URI_PREFIX.length);
+  else if (id.startsWith("spotify:")) id = id.slice("spotify:".length);
+  return id;
+}
+
+/**
+ * Direct uri for a guest-added track: PC guests send bare Spotify ids,
+ * Android guests send `spotify:<id>`; a YouTube id returns null so host.js
+ * falls back to resolveTrack.
  */
 export function directSpotifyUri(trackId) {
-  const id = typeof trackId === "string" ? trackId.trim() : "";
+  const id = canonicalTrackId(trackId);
   if (!SPOTIFY_ID_PATTERN.test(id)) return null;
   return `${TRACK_URI_PREFIX}${id}`;
 }
@@ -238,9 +251,9 @@ function indexOfAction(action) {
 }
 
 function indexOfTrack(snapshot, trackId) {
-  const id = typeof trackId === "string" ? trackId.trim() : "";
+  const id = canonicalTrackId(trackId);
   if (!id) return -1;
-  return roomQueueOf(snapshot).list.findIndex((item) => trackIdOf(item) === id);
+  return roomQueueOf(snapshot).list.findIndex((item) => canonicalTrackId(trackIdOf(item)) === id);
 }
 
 function mapJumpAt(snapshot, index, positionMs, isPlaying) {

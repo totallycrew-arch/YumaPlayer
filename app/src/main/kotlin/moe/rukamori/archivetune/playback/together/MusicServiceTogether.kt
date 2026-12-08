@@ -27,6 +27,7 @@ import moe.rukamori.archivetune.extensions.toMediaItem
 import moe.rukamori.archivetune.together.DataStoreTogetherOnlineConfig
 import moe.rukamori.archivetune.together.TimberTogetherLog
 import moe.rukamori.archivetune.together.TogetherPlaybackSync
+import moe.rukamori.archivetune.together.TogetherTrackIds
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.getAsync
@@ -1300,7 +1301,11 @@ internal suspend fun MusicService.stopTogetherInternal() {
 
 internal fun moe.rukamori.archivetune.together.TogetherTrack.toMediaMetadata(): moe.rukamori.archivetune.models.MediaMetadata =
     moe.rukamori.archivetune.models.MediaMetadata(
-        id = id,
+        // Wire ids may be bare Spotify ids (Spicetify host), `spotify:<id>`
+        // (Android host) or YouTube ids; map Spotify tracks onto the local
+        // placeholder form so MusicServicePlayback resolves them to YouTube
+        // instead of treating the raw id as a video id.
+        id = TogetherTrackIds.localMediaId(id),
         title = title,
         artists =
             artists.map { name ->

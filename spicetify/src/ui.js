@@ -41,7 +41,18 @@ function openModal(actions) {
   const token = textInput("Bearer token", settings.bearerToken, "password");
   const name = textInput("Display name", settings.displayName, "text");
   const code = textInput("Session code (e.g. AB12CD)", "", "text");
+  // Room settings are chosen before the session exists; the panel can still
+  // change the two live ones afterwards, and approval is fixed at creation.
+  const control = checkbox("Guests can control playback", false);
+  const addTracks = checkbox("Guests can add tracks", true);
   const approval = checkbox("Require approval before guests join", false);
+
+  const hostSettings = document.createElement("div");
+  hostSettings.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+  const hostSettingsCaption = document.createElement("span");
+  hostSettingsCaption.style.cssText = "opacity:.7;font-size:12px;";
+  hostSettingsCaption.textContent = "Host settings";
+  hostSettings.append(hostSettingsCaption, control.element, addTracks.element, approval.element);
 
   const status = document.createElement("div");
   status.style.cssText = "opacity:.75;";
@@ -81,7 +92,11 @@ function openModal(actions) {
     });
     Spicetify.PopupModal.hide();
     try {
-      await actions.startHost({ requireHostApprovalToJoin: approval.input.checked });
+      await actions.startHost({
+        allowGuestsToControlPlayback: control.input.checked,
+        allowGuestsToAddTracks: addTracks.input.checked,
+        requireHostApprovalToJoin: approval.input.checked,
+      });
       // Straight onto the hosting panel — the session code and roster are the
       // point of the flow, and a 5s toast is not a place to read a code.
       openModal(actions);
@@ -96,7 +111,7 @@ function openModal(actions) {
     labeled("Bearer token", token),
     labeled("Display name", name),
     labeled("Session code", code),
-    approval.element,
+    hostSettings,
     buttons,
     status,
   );

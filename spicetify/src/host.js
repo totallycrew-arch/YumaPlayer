@@ -221,8 +221,8 @@ export class HostSession {
     const track = request.track ?? {};
     const id = typeof track.id === "string" ? track.id.trim() : "";
     if (!id) throw new Error("Guest add carried no track id");
-    // PC guests send Spotify ids (the id is the uri); Android guests send
-    // YouTube ids that need the metadata search, like any room track.
+    // PC guests echo the bare room id. Android guests send their local media
+    // id: `spotify:<id>` (→ direct uri) or a YouTube id (→ metadata search).
     let uri = directSpotifyUri(id);
     if (!uri) uri = (await resolveTrack(track, this.notify)).uri;
     const playNext = request.mode === "PLAY_NEXT";

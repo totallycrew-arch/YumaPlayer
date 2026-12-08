@@ -64,7 +64,7 @@ tests — not as a shared binary. The archived `:desktop` CMP architecture (Phas
 | --- | --- | --- |
 | **T0** | Feasibility spikes: (a) CSP + relay + protocol from inside Spotify, (b) relay origin/auth acceptance, (c) track-identity bridge quality | ✅ Done 2026-12-07 — **3/3 green** (relay patch `83c00d5b` deployed; bridge 93% measured + `SpotifyPlaybackResolver` reuse) |
 | **T1** | Extension **guest**: in-repo esbuild project (`spicetify/`), session resolve + WS join (`?token=`), room-state **apply loop** against the Spotify player (play/pause/seek, drift gate), YT→Spotify scorer-gate port + search, JSON conformance fixtures both directions, settings, **guest control** (play/pause + skip → `control_request`, echo/pending/gate guards mirroring Android) | ✅ Done 2026-12-07 — phone-hosted session audibly plays along in desktop Spotify in sync; PC-side pause/skip reaches the host (E2E verified over the production relay) |
-| **T2** | Extension **host**: session create UI, mirror Spotify's player state → `room_state` broadcast cadence, join approvals, moderation; Spotify's own queue is the room queue | ✅ Done 2026-12-08 — PC hosts; criterion verified E2E over the production relay with a scripted guest (36 checks: `room_state` field set + 500 ms cadence, guest play/pause/seek/skip applied with actor attribution, add placement at end and play-next, approval → admitted, decline → rejected, kick → out). **Phone joining a PC-hosted session still needs a device check** |
+| **T2** | Extension **host**: session create UI, mirror Spotify's player state → `room_state` broadcast cadence, join approvals, moderation; Spotify's own queue is the room queue | ✅ Done 2026-12-08 — PC hosts; criterion verified E2E over the production relay with a scripted guest (36 checks: `room_state` field set + 500 ms cadence, guest play/pause/seek/skip applied with actor attribution, add placement at end and play-next, approval → admitted, decline → rejected, kick → out). Android guest on a PC-hosted session verified 2026-12-08 (LDPlayer emulator, `gms·mobile·x86_64` debug): room track ids resolve to Spotify placeholders and play instead of falling into YouTube resolution. Host settings (guest control / add tracks / join approval) are configured **before** starting and carried into the session. |
 | **T3** | Polish: sync/drift indicator, reconnect UX, match cache (mirror of `SpotifyMatchEntity`), unresolved-track placeholder states, distribution (install script / marketplace) + user docs | Feature-complete MVP; §9 verification green |
 
 ## 5. Dependencies & Infrastructure
@@ -96,10 +96,12 @@ The `:desktop`-era libraries (compose, vlcj, koin — TECHSTACK §2b) are catalo
 
 ## 7. Verification (per YUMA_RULES §9)
 
-- **T1–T2 (completed):** TARGETED — `node:test` unit suites (`npm test`, 132/132) for the
-  scorer port, apply-loop state machine, host state/control logic; JSON fixture conformance
+- **T1–T2 (completed):** TARGETED — `node:test` unit suites (`npm test`, 135/135) plus the
+  Kotlin `TogetherTrackIds` / guest-planner suites, covering the scorer port, apply-loop state
+  machine, host state/control logic, and track-id normalization; JSON fixture conformance
   against `:together` wire models; live E2E over the production relay (phone host ↔ extension
-  guest for T1; extension host ↔ scripted guest for T2, 36 checks).
+  guest for T1; extension host ↔ scripted guest for T2, 36 checks; extension host ↔ Android
+  guest for the track-id/playback path).
 - **T3:** release checklist + FULL Android tier before tagging, since the extension ships
   alongside the app.
 - Physical-device checks are N/A for the desktop side; audio/sync quality is validated by

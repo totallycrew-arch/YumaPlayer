@@ -149,6 +149,23 @@ Room state payload (`TogetherRoomState`):
   "repeatMode": 0, "shuffleEnabled": false, "sentAtElapsedRealtimeMs": 123456789 }
 ```
 
+`track.id` carries the host's local media id, and the two host platforms use
+different forms:
+
+- the Spicetify host sends the **bare Spotify id** (the `spotify:track:` uri
+  prefix is sliced off, e.g. `4uLU6hMCjMI75M1A2tKUQC`);
+- an Android host sends its **placeholder form** `spotify:<id>` (or a raw
+  YouTube id for a non-Spotify track);
+- `spotify:track:<id>` is also accepted, because guests echo local uris.
+
+Track identity is therefore compared **canonically** — `:together`'s
+`TogetherTrackIds` and the extension's `canonicalTrackId` strip the prefixes
+before matching room-queue entries, guest control ids and pending guards. An
+Android guest maps Spotify wire ids onto its local `spotify:<id>` placeholder
+and registers the incoming metadata, so `SpotifyPlaceholders` resolves the
+track to a YouTube stream even when it is not in the phone's library; YouTube
+ids pass through and play natively.
+
 #### Relay semantics
 
 The server is mostly a **dumb relay with a participant registry**:
