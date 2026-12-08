@@ -7,8 +7,11 @@
 
 const STORAGE_KEY = "yuma-together:settings";
 
+// No default relay: the extension ships without pointing at anyone's server.
+// Users enter their own relay URL (self-hosted, see server/README.md) once; it
+// is persisted in Spicetify.LocalStorage and survives updates.
 const DEFAULTS = {
-  serverUrl: "https://sillygoat.onrender.com",
+  serverUrl: "",
   bearerToken: "",
   displayName: "",
 };

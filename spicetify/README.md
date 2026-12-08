@@ -7,7 +7,29 @@ speaks the relay protocol directly from inside Spotify. Design docs:
 `docs/development/DESKTOP_LISTEN_ALONG_PLAN.md` (T1/T2) and
 `docs/architecture/DECISIONS.md` (ADR-017).
 
-## Commands
+> **Standalone repo:** this extension is also published at
+> [`totallycrew-arch/listen-together`](https://github.com/totallycrew-arch/listen-together)
+> with downloadable releases and the relay kit. The source here stays the
+> canonical copy (the Kotlin wire-conformance test reads `test/fixtures/`); the
+> two trees are kept in sync.
+
+## Install from a release
+
+1. Download `yuma-together.js` from
+   [Releases](https://github.com/totallycrew-arch/listen-together/releases).
+2. Copy it into your Spicetify extensions directory:
+   - Windows: `%APPDATA%\spicetify\Extensions\`
+   - Linux/macOS: `~/.config/spicetify/Extensions/`
+3. Enable and apply:
+
+   ```
+   spicetify config extensions yuma-together.js+
+   spicetify apply
+   ```
+
+`spicetify apply` hot-reloads extensions — no Spotify restart needed.
+
+Building from source and other commands:
 
 | Command | Purpose |
 | --- | --- |
@@ -17,23 +39,36 @@ speaks the relay protocol directly from inside Spotify. Design docs:
 | `npm run deploy` | build + copy into `%APPDATA%\spicetify\Extensions` |
 | `npm run watch` | rebuild on change (dev loop: watch, then `spicetify apply`) |
 
-## Enable in Spotify
-
-```
-spicetify config extensions yuma-together.js+
-spicetify apply
-```
-
-`spicetify apply` hot-reloads extensions — no Spotify restart needed.
-
 ## First run
+
+You need a relay server — either one you host yourself (see
+[Self-hosting the relay](#self-hosting-the-relay)) or a relay URL + token
+someone shared with you.
 
 Profile menu → **Music Together…** → fill in:
 
-- **Relay server URL** — pre-filled with the hosted relay.
-- **Bearer token** — from `~\.yumaplayer\relay.properties` (`bearerToken`) or
-  the Android build's `local.properties` (`TOGETHER_BEARER_TOKEN`). Never commit it.
+- **Relay server URL** — your relay, e.g. `https://together.example.com`.
+  There is **no default**; the extension ships without pointing at anyone's
+  server. The value is saved locally and reused.
+- **Bearer token** — the relay's `TOGETHER_BEARER_TOKEN` (from
+  `~\.yumaplayer\relay.properties` (`bearerToken`) or the Android build's
+  `local.properties` (`TOGETHER_BEARER_TOKEN`)). Never commit it.
 - **Display name** + **session code** (from the hosting device) → *Join session*.
+
+## Self-hosting the relay
+
+The relay is one Node.js process (~300 lines) with no database. Recipe:
+
+```bash
+cd server
+npm ci
+TOGETHER_BEARER_TOKEN="$(openssl rand -hex 32)" node server.js   # listens on :8080
+```
+
+Put it behind HTTPS so browsers allow `wss://` (nginx/Caddy/Render/Fly all
+work), then enter the public URL and the same token in the extension settings.
+Full guide, environment variables, reverse-proxy config, Docker notes and
+limitations: [`server/README.md`](https://github.com/totallycrew-arch/listen-together/blob/main/server/README.md).
 
 ## Guest control
 

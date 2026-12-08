@@ -14,7 +14,13 @@ const DEFAULT_SETTINGS = {
 };
 
 function v1Base(serverUrl) {
-  const trimmed = serverUrl.trim().replace(/\/+$/, "");
+  const trimmed = String(serverUrl ?? "").trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    throw new Error("Relay server URL is missing — set it in Music Together settings");
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    throw new Error("Relay server URL must start with http:// or https://");
+  }
   return trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`;
 }
 

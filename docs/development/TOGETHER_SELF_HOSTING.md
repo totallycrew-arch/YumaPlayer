@@ -191,6 +191,16 @@ headers preserved; mixed content is blocked in the app's WebView-free stack but
 `ws://` to a public host will be intercepted by Android's cleartext policy
 unless explicitly permitted.
 
+### 2.5 Reference implementation
+
+A ready-to-run relay lives in [`server/`](../../server/) (Node 18+, Express +
+`ws`, no database). It implements everything in this section, including
+`?token=` WebSocket auth for browsers (the Spicetify extension cannot set
+headers). Setup, environment variables, reverse-proxy config and limitations:
+[`server/README.md`](../../server/README.md). The same kit ships with the
+[`listen-together`](https://github.com/totallycrew-arch/listen-together)
+extension repo and its release assets.
+
 ---
 
 ## 3. Troubleshooting
