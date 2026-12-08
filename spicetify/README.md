@@ -1,16 +1,18 @@
 # yuma-together — Spicetify extension (ADR-017)
 
-Music Together **guest** client for desktop Spotify: joins a session by code over
-the online relay and plays along with the host (room-state apply loop against
-Spotify's own player). Design docs: `docs/development/DESKTOP_LISTEN_ALONG_PLAN.md`
-(T1) and `docs/architecture/DECISIONS.md` (ADR-017).
+Music Together client for desktop Spotify, both roles: **guest** (join a
+session by code and play along with the host) and **host** (create a session
+that others follow, with Spotify's own queue as the room queue). The extension
+speaks the relay protocol directly from inside Spotify. Design docs:
+`docs/development/DESKTOP_LISTEN_ALONG_PLAN.md` (T1/T2) and
+`docs/architecture/DECISIONS.md` (ADR-017).
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
 | `npm install` | install pinned dev deps (esbuild, TECHSTACK §2c) |
-| `npm test` | `node:test` suites — matcher/scorer/sync/planner/pathfinder/guest-control + wire conformance |
+| `npm test` | `node:test` suites — matcher/scorer/sync/planner/pathfinder/guest-control/host-state + wire conformance |
 | `npm run build` | bundle `src/index.js` → `dist/yuma-together.js` |
 | `npm run deploy` | build + copy into `%APPDATA%\spicetify\Extensions` |
 | `npm run watch` | rebuild on change (dev loop: watch, then `spicetify apply`) |
@@ -55,6 +57,48 @@ Logic lives in `src/control.js` (pure, Android-mirrored constants) and
 `src/guestcontrol.js` (event wiring); covered by `test/control.test.js` and
 `test/guestcontrol.test.js`. Console markers: `[yuma-together] control
 <type> -> sent` and `[yuma-together] auto-advance — no skip sent`.
+
+## Hosting
+
+Profile menu → **Music Together…** → *Host session* (tick **Require approval
+before guests join** to gate entry — it is fixed at creation time, because the
+relay decides pending at hello). The modal re-opens onto the hosting panel:
+
+- **Session code** + *Copy* — what guests join with.
+- **Live toggles** — *guests can control playback* and *guests can add tracks*
+  travel with every broadcast, so they take effect on the next one.
+- **Roster** — connected guests, with *Approve*/*Decline* for pending joins and
+  *Kick* for connected ones; refreshes while the panel is open.
+- **End session** — closes the room; guests get "Host ended the session".
+
+Behaviour:
+
+- **Broadcast** — Spotify's queue *is* the room queue (`prev + current + next`
+  → `queue` with `currentIndex` after the history), sent every 500 ms.
+  `queueHash` stays blank: Android's `needsQueueRebuild` falls back to id-list
+  comparison when it is blank, so no md5 is ported.
+- **Guest requests** — `control_request`/`add_track_request` are gated by the
+  room settings, then mapped against the live queue and applied to the local
+  player. Adds use an anchored `insertIntoQueue`: PLAY_NEXT goes before the
+  first up-next track, ADD_TO_QUEUE after the last.
+- **Repeat** — Spotify's `0/1/2` (off/all/one) and media3's `0/1/2`
+  (off/one/all) disagree about 1 and 2, so the wire value is swapped both ways.
+- **Roles are exclusive** — hosting ends a guest session (with a toast) and
+  joining ends a host session.
+- **Terminal errors** — `server_error` (kicked, declined, host gone) closes the
+  session instead of rejoining; the relay drops a kicked guest from the roster
+  but leaves the socket to the client, which is why the close is client-side.
+
+Logic lives in `src/hoststate.js` (pure) and `src/host.js` (event wiring), the
+panel in `src/hostui.js`; covered by `test/hoststate.test.js` and
+`test/client.test.js`. Console markers: `[yuma-together] host: control <type>
+from <pid> -> <op>`, `host: <type> blocked (control disabled)`, `host: add
+blocked (adding disabled)`, `host: added <id> (play next|queue) from <pid>`.
+
+> **Note** — Chromium throttles timers on a hidden page, so hosting with the
+> Spotify window minimised or fully covered slows the 500 ms broadcast (down to
+> ~1/min after a few minutes). Inbound guest requests are socket-driven and
+> still apply immediately; only the outgoing state cadence is affected.
 
 ## Protocol conformance (ADR-017)
 

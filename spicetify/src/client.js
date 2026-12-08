@@ -22,6 +22,11 @@ export class TogetherClient {
    * @param {(notice: {kind: "info"|"error", text: string}) => void} handlers.onNotice
    * @param {(reason: string) => void} handlers.onStopped called only after a
    *   terminal event (kick/ban) or explicit close — reconnects stay silent
+   * @param {(participant: object) => void} [handlers.onJoinRequest] pending guest (host)
+   * @param {(request: object) => void} [handlers.onControlRequest] guest control (host)
+   * @param {(request: object) => void} [handlers.onAddTrackRequest] guest add (host)
+   * @param {(participant: object) => void} [handlers.onParticipantJoined]
+   * @param {(participantId: string) => void} [handlers.onParticipantLeft]
    */
   constructor(handlers) {
     this.handlers = handlers;
@@ -118,7 +123,10 @@ export class TogetherClient {
         if (belongsToSession(message, this.sessionId)) this.handlers.onRoomState?.(message.state);
         break;
       case "server_error":
-        this.handlers.onNotice?.({ kind: "error", text: message.message || "Server error" });
+        // Android parity: a relay error is terminal (Session not found,
+        // Invalid sessionKey, Join rejected) — reconnecting can never
+        // succeed, and a declined guest would otherwise re-request forever.
+        this.close(message.message || "Server error");
         break;
       case "kick":
       case "ban":
@@ -136,15 +144,26 @@ export class TogetherClient {
         break;
       case "heartbeat_pong":
         break;
+      case "join_request":
+        if (belongsToSession(message, this.sessionId)) this.handlers.onJoinRequest?.(message.participant);
+        break;
+      case "control_request":
+        if (belongsToSession(message, this.sessionId)) this.handlers.onControlRequest?.(message);
+        break;
+      case "add_track_request":
+        if (belongsToSession(message, this.sessionId)) this.handlers.onAddTrackRequest?.(message);
+        break;
       case "participant_joined":
+        this.handlers.onParticipantJoined?.(message.participant);
         this.handlers.onNotice?.({ kind: "info", text: `${message.participant?.name ?? "Someone"} joined` });
         break;
       case "participant_left":
+        this.handlers.onParticipantLeft?.(message.participantId);
         this.handlers.onNotice?.({ kind: "info", text: "A participant left" });
         break;
       default:
-        // host_transfer / control_request / add_track_request and future
-        // types: guests reconcile through room_state only.
+        // host_transfer / host_transferred and future types: guests reconcile
+        // through room_state only, hosts own the frames handled above.
         break;
     }
   }

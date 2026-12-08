@@ -29,6 +29,11 @@ export function registerUi(actions) {
 function openModal(actions) {
   const settings = actions.getSettings();
 
+  if (actions.isHosting()) {
+    Spicetify.PopupModal.display({ title: "Music Together — Hosting", content: actions.renderHostPanel() });
+    return;
+  }
+
   const wrap = document.createElement("div");
   wrap.style.cssText = "display:flex;flex-direction:column;gap:12px;font-size:14px;";
 
@@ -36,6 +41,7 @@ function openModal(actions) {
   const token = textInput("Bearer token", settings.bearerToken, "password");
   const name = textInput("Display name", settings.displayName, "text");
   const code = textInput("Session code (e.g. AB12CD)", "", "text");
+  const approval = checkbox("Require approval before guests join", false);
 
   const status = document.createElement("div");
   status.style.cssText = "opacity:.75;";
@@ -67,12 +73,30 @@ function openModal(actions) {
     Spicetify.PopupModal.hide();
   });
 
-  buttons.append(joinBtn, leaveBtn);
+  const hostBtn = button("Host session", false, async () => {
+    actions.saveSettings({
+      serverUrl: server.value,
+      bearerToken: token.value,
+      displayName: name.value,
+    });
+    Spicetify.PopupModal.hide();
+    try {
+      await actions.startHost({ requireHostApprovalToJoin: approval.input.checked });
+      // Straight onto the hosting panel — the session code and roster are the
+      // point of the flow, and a 5s toast is not a place to read a code.
+      openModal(actions);
+    } catch (error) {
+      notify("error", `Host failed: ${error.message}`);
+    }
+  });
+
+  buttons.append(joinBtn, leaveBtn, hostBtn);
   wrap.append(
     labeled("Relay server URL", server),
     labeled("Bearer token", token),
     labeled("Display name", name),
     labeled("Session code", code),
+    approval.element,
     buttons,
     status,
   );
@@ -101,7 +125,22 @@ function textInput(placeholder, value, type) {
   return input;
 }
 
-function button(text, primary, onClick) {
+/** Standalone checkbox row (host option / room-setting toggles). */
+function checkbox(label, checked) {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = checked;
+  box.style.cssText = "accent-color:var(--spice-button,#1db954);width:16px;height:16px;cursor:pointer;";
+  const row = document.createElement("label");
+  row.style.cssText = "display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;";
+  const text = document.createElement("span");
+  text.textContent = label;
+  row.append(box, text);
+  return { element: row, input: box };
+}
+
+/** Exported for hostui.js (one-directional import: hostui → ui). */
+export function button(text, primary, onClick) {
   const el = document.createElement("button");
   el.textContent = text;
   el.style.cssText =

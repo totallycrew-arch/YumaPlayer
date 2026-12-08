@@ -9,6 +9,9 @@ import {
   buildClientHello,
   buildControlRequest,
   buildHeartbeatPing,
+  buildJoinDecision,
+  buildKick,
+  buildRoomStateMessage,
   decodeMessage,
 } from "../src/protocol.js";
 import { buildPlayPauseAction, buildSeekToTrackAction } from "../src/control.js";
@@ -109,4 +112,29 @@ test("malformed frames are rejected loudly", () => {
   assert.throws(() => decodeMessage("{not json"));
   assert.throws(() => decodeMessage('{"foo":1}'));
   assert.throws(() => decodeMessage("null"));
+});
+
+test("room_state builder reproduces the fixture exactly", () => {
+  const fixture = JSON.parse(load("room_state.json"));
+  const built = buildRoomStateMessage(fixture.state);
+  assert.deepEqual(built, fixture);
+  assert.equal(built.state.queueHash, "fixture-hash-0001");
+});
+
+test("join_decision builder reproduces the fixture exactly", () => {
+  const fixture = JSON.parse(load("join_decision.json"));
+  const built = buildJoinDecision({
+    sessionId: fixture.sessionId,
+    participantId: fixture.participantId,
+    approved: fixture.approved,
+  });
+  assert.deepEqual(built, fixture);
+});
+
+test("kick builder writes the Kotlin field set and omits a null reason", () => {
+  const built = buildKick({ sessionId: "sess-01HXYZ", participantId: "p-guest" });
+  assert.deepEqual(Object.keys(built).sort(), ["participantId", "sessionId", "type"]);
+  assert.equal(built.type, "kick");
+  const withReason = buildKick({ sessionId: "sess-01HXYZ", participantId: "p-guest", reason: "Removed by host" });
+  assert.equal(withReason.reason, "Removed by host");
 });

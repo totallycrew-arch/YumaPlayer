@@ -34,6 +34,31 @@ export function buildControlRequest({ sessionId, participantId, action }) {
   };
 }
 
+/** room_state — host → relay, broadcast to every connected (non-pending) guest. */
+export function buildRoomStateMessage(state) {
+  return {
+    type: "room_state",
+    state,
+  };
+}
+
+/** join_decision — host answers a pending join_request (relay welcomes or closes them). */
+export function buildJoinDecision({ sessionId, participantId, approved }) {
+  return {
+    type: "join_decision",
+    sessionId,
+    participantId,
+    approved,
+  };
+}
+
+/** kick — host removes a participant (relay tells them "Removed by host"). */
+export function buildKick({ sessionId, participantId, reason }) {
+  const frame = { type: "kick", sessionId, participantId };
+  if (reason !== undefined && reason !== null) frame.reason = reason; // kotlinx omits nulls
+  return frame;
+}
+
 /** heartbeat_ping — keep-alive; the relay answers heartbeat_pong. */
 export function buildHeartbeatPing({ sessionId, pingId, clientElapsedRealtimeMs }) {
   return {
