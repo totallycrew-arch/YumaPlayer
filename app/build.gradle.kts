@@ -53,8 +53,8 @@ android {
     applicationId = "re.muwmix.yumaplayer"
         minSdk = 26
         targetSdk = 37
-        versionCode = 11
-        versionName = "1.2.0-RC.4.2"
+        versionCode = 12
+        versionName = "1.2.0-RC.4.21"
 
         manifestPlaceholders["appName"] = "@string/app_name"
 
