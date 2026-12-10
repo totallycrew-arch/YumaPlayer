@@ -1,17 +1,21 @@
 /*
  * YumaPlayer (2026) | Modified work by MuwMix
- * ArchiveTune (2026) | Original work by © Rukamori
+ * ArchiveTune (2026) | Original work by Â© Rukamori
  * GPL-3.0 License | Contributors: see git history
  */
 
 package moe.rukamori.archivetune.innertube
 
 import io.ktor.client.plugins.ServerResponseException
+import io.ktor.client.statement.HttpResponse
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import moe.rukamori.archivetune.innertube.models.MediaInfo
 import moe.rukamori.archivetune.innertube.models.YouTubeClient
 import moe.rukamori.archivetune.innertube.models.YouTubeLocale
 import moe.rukamori.archivetune.innertube.network.InnerTubeHttp
+import moe.rukamori.archivetune.innertube.playback.PlayerTrackingOps
 import moe.rukamori.archivetune.innertube.proxy.RotatingProxySelector
 import okhttp3.Dns
 import java.net.Proxy
@@ -21,8 +25,11 @@ import java.util.Locale
  * Facade providing access to InnerTube endpoints.
  * Dispatches to specialized network delegates.
  */
-class InnerTube {
-    internal val http = InnerTubeHttp()
+class InnerTube internal constructor(
+    internal val http: InnerTubeHttp,
+) {
+    constructor() : this(InnerTubeHttp())
+
     private val playback = InnerTubePlayback(http)
     private val browseDelegate = InnerTubeBrowse(http)
     private val library = InnerTubeLibrary(http)
@@ -34,11 +41,23 @@ class InnerTube {
             set(value) { InnerTubeHttp.TimingHook.onRetry = value }
     }
 
+    object DiagnosticHook {
+        @Volatile
+        var onLog: ((tag: String, message: String, isError: Boolean) -> Unit)? = null
+    }
+
+    private fun emitDiagnosticLog(tag: String, message: String, isError: Boolean) {
+        runCatching { DiagnosticHook.onLog?.invoke(tag, message, isError) }
+    }
+
     var locale = YouTubeLocale(gl = Locale.getDefault().country, hl = Locale.getDefault().toLanguageTag())
     private val queueLocale = YouTubeLocale(gl = "US", hl = "en")
 
     @Volatile
     private var authState: PlaybackAuthState = PlaybackAuthState.EMPTY
+
+    private val visitorDataMutex = Mutex()
+    internal var onVisitorDataResolved: ((String) -> Unit)? = null
 
     var visitorData: String?
         get() = authState.visitorData
@@ -75,6 +94,25 @@ class InnerTube {
     fun currentAuthState(): PlaybackAuthState = authState
     fun applyAuthState(value: PlaybackAuthState) { authState = value.normalized() }
 
+    suspend fun ensureVisitorData(): String? {
+        val current = authState
+        if (current.cookie != null || !current.visitorData.isNullOrBlank()) {
+            return current.visitorData
+        }
+        return visitorDataMutex.withLock {
+            val rechecked = authState
+            if (rechecked.cookie != null || !rechecked.visitorData.isNullOrBlank()) {
+                return@withLock rechecked.visitorData
+            }
+            val fetched = PlayerTrackingOps.visitorData(this).getOrNull()?.takeIf { it.isNotBlank() }
+            if (fetched != null) {
+                visitorData = fetched
+                onVisitorDataResolved?.invoke(fetched)
+            }
+            fetched
+        }
+    }
+
     // Browse / Search / Queue
     suspend fun search(
         client: YouTubeClient,
@@ -83,16 +121,40 @@ class InnerTube {
         continuation: String? = null,
         useAccountContext: Boolean = true,
         localeOverride: YouTubeLocale? = null,
-    ) = browseDelegate.search(
-        client = client,
-        query = query,
-        params = params,
-        continuation = continuation,
-        useAccountContext = useAccountContext,
-        authState = currentAuthState(),
-        locale = localeOverride ?: locale,
-        useLoginForBrowse = useLoginForBrowse,
-    )
+    ): HttpResponse {
+        ensureVisitorData()
+        val auth = currentAuthState()
+        val mode = if (useAccountContext && useLoginForBrowse && !auth.cookie.isNullOrBlank()) "auth" else "guest"
+        val visitorLen = auth.visitorData?.length ?: 0
+        val hasVisitorData = !auth.visitorData.isNullOrBlank()
+        return try {
+            browseDelegate.search(
+                client = client,
+                query = query,
+                params = params,
+                continuation = continuation,
+                useAccountContext = useAccountContext,
+                authState = auth,
+                locale = localeOverride ?: locale,
+                useLoginForBrowse = useLoginForBrowse,
+            ).also { response ->
+                emitDiagnosticLog(
+                    tag = "InnerTube",
+                    message = "search mode=$mode client=${client.clientName} hasVisitorData=$hasVisitorData visitorDataLen=$visitorLen status=${response.status.value}",
+                    isError = false,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            emitDiagnosticLog(
+                tag = "InnerTube",
+                message = "search mode=$mode client=${client.clientName} hasVisitorData=$hasVisitorData visitorDataLen=$visitorLen error=${e::class.simpleName}:${e.message?.take(120)}",
+                isError = true,
+            )
+            throw e
+        }
+    }
 
     suspend fun browse(
         client: YouTubeClient,
@@ -100,49 +162,74 @@ class InnerTube {
         params: String? = null,
         continuation: String? = null,
         setLogin: Boolean = false,
-    ) =
-        runCatching {
+    ): HttpResponse {
+        ensureVisitorData()
+        val auth = currentAuthState()
+        val mode = if ((setLogin || useLoginForBrowse) && !auth.cookie.isNullOrBlank()) "auth" else "guest"
+        val visitorLen = auth.visitorData?.length ?: 0
+        val hasVisitorData = !auth.visitorData.isNullOrBlank()
+        return try {
             browseDelegate.browse(
                 client = client,
                 browseId = browseId,
                 params = params,
                 continuation = continuation,
                 setLogin = setLogin,
-                authState = currentAuthState(),
+                authState = auth,
                 locale = locale,
                 useLoginForBrowse = useLoginForBrowse,
-            )
-        }.recoverCatching { error ->
+            ).also { response ->
+                emitDiagnosticLog(
+                    tag = "InnerTube",
+                    message = "browse mode=$mode client=${client.clientName} browseId=${browseId ?: "-"} hasVisitorData=$hasVisitorData visitorDataLen=$visitorLen status=${response.status.value}",
+                    isError = false,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (!e.isServerError()) {
+                emitDiagnosticLog(
+                    tag = "InnerTube",
+                    message = "browse mode=$mode client=${client.clientName} browseId=${browseId ?: "-"} hasVisitorData=$hasVisitorData visitorDataLen=$visitorLen error=${e::class.simpleName}:${e.message?.take(120)}",
+                    isError = true,
+                )
+                throw e
+            }
             // YouTube occasionally answers browse requests with 500 when the stored visitor
-            // data or login context is stale. Retry without either before giving up.
-            if (error is CancellationException || !error.isServerError()) throw error
+            // data or login context is stale. Retry without either, then fall back to WEB.
             BrowseClient.traceLogger?.invoke(
                 "Browse 5xx, retrying anonymously: browseId=$browseId client=${client.clientName}",
             )
-            browseDelegate.browse(
-                client = client,
-                browseId = browseId,
-                params = params,
-                continuation = continuation,
-                setLogin = false,
-                authState = PlaybackAuthState.EMPTY,
-                locale = locale,
-                useLoginForBrowse = false,
-            )
-        }.recoverCatching { error ->
-            if (error is CancellationException || !error.isServerError()) throw error
-            BrowseClient.traceLogger?.invoke("Browse 5xx, falling back to WEB: browseId=$browseId")
-            browseDelegate.browse(
-                client = YouTubeClient.WEB,
-                browseId = browseId,
-                params = params,
-                continuation = continuation,
-                setLogin = false,
-                authState = PlaybackAuthState.EMPTY,
-                locale = locale,
-                useLoginForBrowse = false,
-            )
-        }.getOrThrow()
+            try {
+                browseDelegate.browse(
+                    client = client,
+                    browseId = browseId,
+                    params = params,
+                    continuation = continuation,
+                    setLogin = false,
+                    authState = PlaybackAuthState.EMPTY,
+                    locale = locale,
+                    useLoginForBrowse = false,
+                )
+            } catch (retry: CancellationException) {
+                throw retry
+            } catch (retry: Throwable) {
+                if (!retry.isServerError()) throw retry
+                BrowseClient.traceLogger?.invoke("Browse 5xx, falling back to WEB: browseId=$browseId")
+                browseDelegate.browse(
+                    client = YouTubeClient.WEB,
+                    browseId = browseId,
+                    params = params,
+                    continuation = continuation,
+                    setLogin = false,
+                    authState = PlaybackAuthState.EMPTY,
+                    locale = locale,
+                    useLoginForBrowse = false,
+                )
+            }
+        }
+    }
 
     private fun Throwable.isServerError(): Boolean {
         var current: Throwable? = this
@@ -152,7 +239,6 @@ class InnerTube {
         }
         return false
     }
-
     suspend fun next(
         client: YouTubeClient,
         videoId: String?,
