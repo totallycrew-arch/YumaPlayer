@@ -209,6 +209,7 @@ fun YumaApp(
         pureBlack = pureBlack,
         themeColor = dynamicThemeColorState.themeColor,
         seedPalette = if (!enableDynamicTheme) dynamicThemeColorState.seedPalette else null,
+        useSystemDynamicColor = dynamicThemeColorState.useSystemDynamicColor,
         disableAnimations = disableAnimations,
         fontPreference = fontPreference,
         customFontUri = customFontUri,

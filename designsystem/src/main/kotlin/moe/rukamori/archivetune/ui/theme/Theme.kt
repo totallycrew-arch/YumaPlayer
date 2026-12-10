@@ -71,14 +71,15 @@ fun ArchiveTuneTheme(
     pureBlack: Boolean = false,
     themeColor: Color = DefaultThemeColor,
     seedPalette: ThemeSeedPalette? = null,
+    useSystemDynamicColor: Boolean = true,
     disableAnimations: Boolean = false,
     fontPreference: AppFontPreference = AppFontPreference.DEFAULT,
     customFontUri: String = "",
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val useSystemDynamicColor =
-        (seedPalette == null && themeColor == DefaultThemeColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    val isSystemDynamicColor =
+        useSystemDynamicColor && seedPalette == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val customFontFamily =
         produceState<FontFamily?>(
@@ -150,7 +151,7 @@ fun ArchiveTuneTheme(
 
 
     val baseColorScheme =
-        if (useSystemDynamicColor) {
+        if (isSystemDynamicColor) {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         } else {
             appColorScheme
