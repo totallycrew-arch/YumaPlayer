@@ -57,6 +57,7 @@ internal fun AlbumErrorContent(
     topPadding: Dp,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    errorRes: Int? = null,
 ) {
     Column(
         modifier =
@@ -71,7 +72,7 @@ internal fun AlbumErrorContent(
                 if (isNotFound) {
                     stringResource(R.string.album_not_found)
                 } else {
-                    stringResource(R.string.error_unknown)
+                    stringResource(errorRes ?: R.string.error_unknown)
                 },
             style = MaterialTheme.typography.titleLarge,
             color = if (isNotFound) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
@@ -83,7 +84,7 @@ internal fun AlbumErrorContent(
                 if (isNotFound) {
                     stringResource(R.string.album_not_found_desc)
                 } else {
-                    stringResource(R.string.error_unknown)
+                    stringResource(errorRes ?: R.string.error_unknown)
                 },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

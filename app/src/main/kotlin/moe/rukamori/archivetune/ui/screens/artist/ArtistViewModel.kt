@@ -50,6 +50,7 @@ import moe.rukamori.archivetune.innertube.pages.ArtistPage
 import moe.rukamori.archivetune.utils.dataStore
 import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.reportException
+import moe.rukamori.archivetune.utils.userFacingErrorRes
 import javax.inject.Inject
 
 sealed interface ArtistBlockState {
@@ -110,6 +111,8 @@ class ArtistViewModel
 
         var loadFailed by mutableStateOf(false)
             private set
+        var loadErrorRes by mutableStateOf<Int?>(null)
+            private set
         private val eventChannel = Channel<ArtistEvent>(capacity = Channel.BUFFERED)
         val events = eventChannel.receiveAsFlow()
         private var blockJob: Job? = null
@@ -162,6 +165,7 @@ class ArtistViewModel
                 val hideExplicit = context.dataStore.get(HideExplicitKey, false)
                 val blockedArtistIds = database.getBlockedArtistIds().toSet()
                 loadFailed = false
+                loadErrorRes = null
                 YouTube
                     .artist(artistId)
                     .recoverCatching { error ->
@@ -190,7 +194,10 @@ class ArtistViewModel
                         }
                     }.onFailure {
                         reportException(it)
-                        if (artistPage == null) loadFailed = true
+                        if (artistPage == null) {
+                            loadFailed = true
+                            loadErrorRes = it.userFacingErrorRes()
+                        }
                     }
             }
         }

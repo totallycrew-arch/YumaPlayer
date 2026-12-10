@@ -146,6 +146,7 @@ fun LazyListScope.albumErrorPlaceholder(
             isNotFound = state.isNotFound,
             topPadding = topPadding,
             onRetry = onRetry,
+            errorRes = state.errorRes,
         )
     }
 }

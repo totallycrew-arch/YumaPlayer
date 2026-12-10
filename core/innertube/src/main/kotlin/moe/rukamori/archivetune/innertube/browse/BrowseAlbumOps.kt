@@ -7,6 +7,7 @@
 package moe.rukamori.archivetune.innertube.browse
 
 import io.ktor.client.call.body
+import moe.rukamori.archivetune.innertube.BrowseClient
 import moe.rukamori.archivetune.innertube.InnerTube
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.AlbumItem
@@ -19,13 +20,19 @@ import moe.rukamori.archivetune.innertube.pages.NewReleaseAlbumPage
 
 internal object BrowseAlbumOps {
     private inline val innerTube: InnerTube get() = YouTube.innerTube
+    private inline val traceLogger: ((String) -> Unit)? get() = BrowseClient.traceLogger
 
     suspend fun album(
         browseId: String,
         withSongs: Boolean = true,
     ): Result<AlbumPage> =
         runCatching {
-            val response = innerTube.browse(WEB_REMIX, browseId).body<BrowseResponse>()
+            val httpResponse = innerTube.browse(WEB_REMIX, browseId)
+            val response = httpResponse.body<BrowseResponse>()
+            traceLogger?.invoke(
+                "BrowseAlbum browseId=$browseId status=${httpResponse.status.value} " +
+                    "contents=${response.contents != null}",
+            )
             val playlistId =
                 AlbumPage.getPlaylistId(response)
                     ?: throw IllegalStateException("Missing album playlist id for $browseId")

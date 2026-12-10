@@ -43,18 +43,22 @@ internal object PlayerWatchNextOps {
                     ?.tabbedRenderer
                     ?.watchNextTabbedResultsRenderer
                     ?.tabs
-                    ?.get(0)
+                    ?.getOrNull(0)
                     ?.tabRenderer
                     ?.content
                     ?.musicQueueRenderer
                     ?.content
-                    ?.playlistPanelRenderer!!
+                    ?.playlistPanelRenderer
+                ?: throw IllegalStateException(
+                    "Missing playlist panel for videoId=${endpoint.videoId}, " +
+                        "playlistId=${endpoint.playlistId}, continuation=$continuation",
+                )
         val title =
             response.contents.singleColumnMusicWatchNextResultsRenderer
                 ?.tabbedRenderer
                 ?.watchNextTabbedResultsRenderer
                 ?.tabs
-                ?.get(0)
+                ?.getOrNull(0)
                 ?.tabRenderer
                 ?.content
                 ?.musicQueueRenderer

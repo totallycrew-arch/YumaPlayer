@@ -35,7 +35,7 @@ import moe.rukamori.archivetune.playback.queues.EmptyQueue
 import moe.rukamori.archivetune.playback.queues.Queue
 import moe.rukamori.archivetune.playback.queues.YouTubeQueue
 import moe.rukamori.archivetune.playback.queues.filterBlockedArtists
-import moe.rukamori.archivetune.spotify.SpotifyPlaceholders
+import moe.rukamori.archivetune.spotify.SpotifyPageTargets
 import moe.rukamori.archivetune.together.TogetherSessionState
 import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.isLocalMediaId
@@ -138,9 +138,22 @@ internal class QueueAutomixController(
                 Timber.e(throwable, "Failed to start radio seamlessly")
             },
         ) {
+            val seedId =
+                SpotifyPageTargets.videoId(
+                    songId = currentMediaId,
+                    title = currentMediaMetadata.title,
+                    artistNames = currentMediaMetadata.artists.map { it.name },
+                    database = database,
+                )
+            if (seedId == null) {
+                withContext(Dispatchers.Main) {
+                    delegate.showToast(R.string.no_results_found)
+                }
+                return@launch
+            }
             val radioQueue =
                 YouTubeQueue(
-                    endpoint = WatchEndpoint(videoId = SpotifyPlaceholders.youtubeIdFor(currentMediaId)),
+                    endpoint = WatchEndpoint(videoId = seedId),
                     followAutomixPreview = true,
                 )
             val ds = effectiveDataStore
@@ -240,7 +253,19 @@ internal class QueueAutomixController(
         val job =
             scope.launch(start = CoroutineStart.LAZY, context = SilentHandler) {
                 try {
-                    val seedId = SpotifyPlaceholders.youtubeIdFor(currentMeta.id)
+                    val seedId =
+                        SpotifyPageTargets.videoId(
+                            songId = currentMeta.id,
+                            title = currentMeta.title,
+                            artistNames = currentMeta.artists.map { it.name },
+                            database = database,
+                        )
+                    if (seedId == null) {
+                        withContext(Dispatchers.Main) {
+                            delegate.showToast(R.string.no_results_found)
+                        }
+                        return@launch
+                    }
                     val radioQueue = YouTubeQueue(WatchEndpoint(videoId = seedId), followAutomixPreview = true)
                     val ds = effectiveDataStore
                     val autoLoadMore = ds?.get(AutoLoadMoreKey, true) ?: true

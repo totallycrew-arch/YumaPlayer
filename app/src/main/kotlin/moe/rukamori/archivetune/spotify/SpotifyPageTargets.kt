@@ -14,17 +14,53 @@ import moe.rukamori.archivetune.db.entities.Song
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.AlbumItem
 import moe.rukamori.archivetune.innertube.models.ArtistItem
+import moe.rukamori.archivetune.innertube.models.SongItem
 import timber.log.Timber
 import java.util.concurrent.ConcurrentHashMap
 
 object SpotifyPageTargets {
     private val artists = ConcurrentHashMap<String, String>()
     private val albums = ConcurrentHashMap<String, String>()
+    private val videos = ConcurrentHashMap<String, String>()
 
     fun isYouTubeArtistId(id: String?): Boolean = id != null && id.startsWith("UC") && ':' !in id
 
     fun isYouTubeAlbumId(id: String?): Boolean =
         id != null && (id.startsWith("MPREb") || id.startsWith("OLAK5uy")) && ':' !in id
+
+    /**
+     * Resolves a Spotify (possibly unmatched placeholder) media id to a real YouTube video id.
+     * Unlike [SpotifyPlaceholders.youtubeIdFor], this never passes a Spotify id through to
+     * InnerTube, which would make watch-next/automix requests fail with an unusable response.
+     */
+    suspend fun videoId(
+        songId: String,
+        title: String?,
+        artistNames: List<String>,
+        database: MusicDatabase?,
+    ): String? {
+        if (!SpotifyPlaceholders.isPlaceholder(songId)) return songId.takeIf { it.isNotBlank() }
+        videos[songId]?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val matched = database?.let { matchedSong(songId, it) }
+            matched?.id?.takeIf { !SpotifyPlaceholders.isPlaceholder(it) }
+                ?: search {
+                    val query =
+                        listOfNotNull(
+                            title?.takeIf { it.isNotBlank() },
+                            artistNames.firstOrNull()?.takeIf { it.isNotBlank() },
+                        ).joinToString(" ")
+                    if (query.isBlank()) return@search null
+                    YouTube.search(query, YouTube.SearchFilter.FILTER_SONG).getOrThrow().items
+                        .filterIsInstance<SongItem>()
+                        .firstOrNull()
+                        ?.id
+                }
+        }.also { result ->
+            result?.let { videos[songId] = it }
+            Timber.tag("SpotifyPageTargets").d("Video for '%s' (%s) -> %s", title, songId, result)
+        }
+    }
 
     suspend fun artistId(
         songId: String,

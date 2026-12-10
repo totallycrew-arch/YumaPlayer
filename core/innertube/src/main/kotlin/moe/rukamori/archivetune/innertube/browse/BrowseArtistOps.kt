@@ -33,7 +33,12 @@ internal object BrowseArtistOps {
 
     suspend fun artist(browseId: String): Result<ArtistPage> =
         runCatching {
-            val response = innerTube.browse(WEB_REMIX, browseId).body<BrowseResponse>()
+            val httpResponse = innerTube.browse(WEB_REMIX, browseId)
+            val response = httpResponse.body<BrowseResponse>()
+            traceLogger?.invoke(
+                "BrowseArtist browseId=$browseId status=${httpResponse.status.value} " +
+                    "header=${response.header != null} contents=${response.contents != null}",
+            )
             val immersiveHeader = response.header?.musicImmersiveHeaderRenderer
             val subscribeButtonRenderer = immersiveHeader?.subscriptionButton?.subscribeButtonRenderer
 

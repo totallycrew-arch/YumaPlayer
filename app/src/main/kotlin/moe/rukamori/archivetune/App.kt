@@ -158,6 +158,9 @@ class App :
         YouTube.traceLogger = { message ->
             Timber.tag("ArtistItemsTrace").d(message)
         }
+        moe.rukamori.archivetune.innertube.BrowseClient.traceLogger = { message ->
+            Timber.tag("BrowseTrace").d(message)
+        }
     }
 
     private fun installSpotifyHashRefresher() {

@@ -6,6 +6,8 @@
 
 package moe.rukamori.archivetune.innertube
 
+import io.ktor.client.plugins.ServerResponseException
+import kotlinx.coroutines.CancellationException
 import moe.rukamori.archivetune.innertube.models.MediaInfo
 import moe.rukamori.archivetune.innertube.models.YouTubeClient
 import moe.rukamori.archivetune.innertube.models.YouTubeLocale
@@ -98,16 +100,58 @@ class InnerTube {
         params: String? = null,
         continuation: String? = null,
         setLogin: Boolean = false,
-    ) = browseDelegate.browse(
-        client = client,
-        browseId = browseId,
-        params = params,
-        continuation = continuation,
-        setLogin = setLogin,
-        authState = currentAuthState(),
-        locale = locale,
-        useLoginForBrowse = useLoginForBrowse,
-    )
+    ) =
+        runCatching {
+            browseDelegate.browse(
+                client = client,
+                browseId = browseId,
+                params = params,
+                continuation = continuation,
+                setLogin = setLogin,
+                authState = currentAuthState(),
+                locale = locale,
+                useLoginForBrowse = useLoginForBrowse,
+            )
+        }.recoverCatching { error ->
+            // YouTube occasionally answers browse requests with 500 when the stored visitor
+            // data or login context is stale. Retry without either before giving up.
+            if (error is CancellationException || !error.isServerError()) throw error
+            BrowseClient.traceLogger?.invoke(
+                "Browse 5xx, retrying anonymously: browseId=$browseId client=${client.clientName}",
+            )
+            browseDelegate.browse(
+                client = client,
+                browseId = browseId,
+                params = params,
+                continuation = continuation,
+                setLogin = false,
+                authState = PlaybackAuthState.EMPTY,
+                locale = locale,
+                useLoginForBrowse = false,
+            )
+        }.recoverCatching { error ->
+            if (error is CancellationException || !error.isServerError()) throw error
+            BrowseClient.traceLogger?.invoke("Browse 5xx, falling back to WEB: browseId=$browseId")
+            browseDelegate.browse(
+                client = YouTubeClient.WEB,
+                browseId = browseId,
+                params = params,
+                continuation = continuation,
+                setLogin = false,
+                authState = PlaybackAuthState.EMPTY,
+                locale = locale,
+                useLoginForBrowse = false,
+            )
+        }.getOrThrow()
+
+    private fun Throwable.isServerError(): Boolean {
+        var current: Throwable? = this
+        while (current != null) {
+            if (current is ServerResponseException && current.response.status.value in 500..599) return true
+            current = current.cause
+        }
+        return false
+    }
 
     suspend fun next(
         client: YouTubeClient,

@@ -185,6 +185,7 @@ fun ArtistScreen(
                         isNotFound = false,
                         topPadding = topPadding,
                         onRetry = viewModel::fetchArtistsFromYTM,
+                        errorRes = viewModel.loadErrorRes,
                     )
                 }
             } else if (uiState.artistPage == null && !uiState.showLocal) {

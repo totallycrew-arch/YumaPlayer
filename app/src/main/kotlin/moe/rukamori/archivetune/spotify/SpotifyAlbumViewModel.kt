@@ -20,6 +20,7 @@ import moe.rukamori.archivetune.spotify.Spotify
 import moe.rukamori.archivetune.spotify.models.SpotifyAlbum
 import moe.rukamori.archivetune.spotify.models.SpotifyTrack
 import moe.rukamori.archivetune.utils.reportException
+import moe.rukamori.archivetune.utils.userFacingErrorRes
 import javax.inject.Inject
 
 @Immutable
@@ -70,7 +71,7 @@ class SpotifyAlbumViewModel
                     .onFailure { error ->
                         if (error is CancellationException) throw error
                         reportException(error)
-                        _uiState.value = SpotifyAlbumUiState.Error(R.string.error_unknown)
+                        _uiState.value = SpotifyAlbumUiState.Error(error.userFacingErrorRes())
                     }
             }
         }

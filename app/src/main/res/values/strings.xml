@@ -368,6 +368,9 @@
     <string name="error_timeout">Timeout</string>
     <string name="error_malformed_stream">Source error</string>
     <string name="error_unknown">Unknown error</string>
+    <string name="error_service_unavailable">Service temporarily unavailable. Please try again.</string>
+    <string name="error_rate_limited">Too many requests. Please try again later.</string>
+    <string name="error_data_changed">Spotify data format changed. Please try again later.</string>
     <string name="action_like">Like</string>
     <string name="action_remove_like">Remove like</string>
     <string name="action_shuffle_on">Shuffle on</string>

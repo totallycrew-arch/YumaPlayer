@@ -24,6 +24,7 @@ import moe.rukamori.archivetune.extensions.filterBlockedArtists
 import moe.rukamori.archivetune.innertube.YouTube
 import moe.rukamori.archivetune.innertube.models.AlbumItem
 import moe.rukamori.archivetune.utils.reportException
+import moe.rukamori.archivetune.utils.userFacingErrorRes
 import javax.inject.Inject
 
 sealed interface AlbumUiState {
@@ -35,6 +36,7 @@ sealed interface AlbumUiState {
 
     data class Error(
         val isNotFound: Boolean = false,
+        val errorRes: Int? = null,
     ) : AlbumUiState
 }
 
@@ -45,6 +47,7 @@ private sealed interface FetchState {
 
     data class Failed(
         val isNotFound: Boolean = false,
+        val errorRes: Int? = null,
     ) : FetchState
 }
 
@@ -79,7 +82,8 @@ class AlbumViewModel
                 when {
                     data != null && data.songs.isNotEmpty() -> AlbumUiState.Content
                     fetch is FetchState.Pending -> AlbumUiState.Loading
-                    fetch is FetchState.Failed && data == null -> AlbumUiState.Error(fetch.isNotFound)
+                    fetch is FetchState.Failed && data == null ->
+                        AlbumUiState.Error(fetch.isNotFound, fetch.errorRes)
                     fetch is FetchState.Success && data != null && data.songs.isEmpty() -> AlbumUiState.Empty
                     fetch is FetchState.Failed && data != null && data.songs.isNotEmpty() -> AlbumUiState.Content
                     else -> AlbumUiState.Loading
@@ -121,7 +125,11 @@ class AlbumViewModel
                                 album?.album?.let(::delete)
                             }
                         }
-                        _fetchState.value = FetchState.Failed(isNotFound = isNotFound)
+                        _fetchState.value =
+                            FetchState.Failed(
+                                isNotFound = isNotFound,
+                                errorRes = it.userFacingErrorRes(),
+                            )
                     }
             }
         }
