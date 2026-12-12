@@ -12,7 +12,6 @@ import moe.rukamori.archivetune.spotify.api.SpotifyAlbumApi
 import moe.rukamori.archivetune.spotify.api.SpotifyArtistApi
 import moe.rukamori.archivetune.spotify.api.SpotifyFeedApi
 import moe.rukamori.archivetune.spotify.api.SpotifyLibraryQueryApi
-import moe.rukamori.archivetune.spotify.api.SpotifySpclientMetadata
 import moe.rukamori.archivetune.spotify.models.SpotifyAlbum
 import moe.rukamori.archivetune.spotify.models.SpotifyArtist
 import moe.rukamori.archivetune.spotify.models.SpotifyHomeFeed
@@ -64,8 +63,9 @@ object SpotifyLibraryApi {
             if (cleanId.isEmpty()) {
                 Result.success(null)
             } else {
-                val uri = SpotifySpclientMetadata.canonicalMusicUri("spotify:track:$cleanId") ?: "spotify:track:$cleanId"
-                Result.success(SpotifySpclientMetadata.hydrateTracks(listOf(uri))[uri])
+                // Web API lookup: the fork predates the spclient/Login5 migration,
+                // so recovery stays independent of SpotifySpclientMetadata.
+                Result.success(SpotifyGraphqlClient.restGet<SpotifyTrack?>("tracks/$cleanId"))
             }
         } catch (e: CancellationException) {
             throw e
