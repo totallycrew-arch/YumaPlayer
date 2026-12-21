@@ -123,7 +123,7 @@ data class AccountSettingsUiActions(
     val onHideYtmLikedSongsChange: (Boolean) -> Unit = {},
     val onNavigateSpotifyTransfer: () -> Unit = {},
     val onNavigateIntegration: () -> Unit = {},
-    val onNavigateMusicTogether: () -> Unit = {},
+    val onNavigateAiIntegration: () -> Unit = {},
     val onNavigateHiddenPlaylists: () -> Unit = {},
     val onTokenRowClick: () -> Unit = {},
     val onRevealToken: () -> Unit = {},

@@ -296,10 +296,6 @@ internal class PlayerTransitionHandler(
         if (joined?.role is TogetherRole.Guest &&
             reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
         ) {
-            if (!joined.roomState.settings.allowGuestsToControlPlayback) {
-                scope.launch(SilentHandler) { queueDelegate.applyRemoteRoomState(joined.roomState, force = true) }
-                return
-            }
             val now = SystemClock.elapsedRealtime()
             val index = player.currentMediaItemIndex.coerceAtLeast(0)
             val isEcho =
@@ -309,6 +305,19 @@ internal class PlayerTransitionHandler(
                     nowElapsedMs = now,
                 )
             if (!isEcho) {
+                if (!joined.roomState.settings.allowGuestsToControlPlayback) {
+                    scope.launch(SilentHandler) {
+                        // Re-read the latest room state inside the coroutine: the
+                        // state captured while a remote apply is in flight is still
+                        // the previous broadcast, and force-applying it would bounce
+                        // the guest between the old and new tracks forever.
+                        val latest = queueDelegate.togetherSessionState.value as? TogetherSessionState.Joined
+                        if (latest?.role is TogetherRole.Guest) {
+                            queueDelegate.applyRemoteRoomState(latest.roomState, force = true)
+                        }
+                    }
+                    return
+                }
                 val trackId = (mediaItem?.metadata ?: player.currentMetadata)?.id
                 queueDelegate.requestTogetherControl(
                     togetherPlaybackEchoPolicy.buildSeekAction(

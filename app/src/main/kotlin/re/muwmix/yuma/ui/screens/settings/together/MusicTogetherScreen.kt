@@ -259,8 +259,13 @@ private fun MusicTogetherContent(
                         onLeave = viewModel::leaveSession,
                     )
                 }
-                item(contentType = "playback") {
-                    PlaybackCard(playback = model.playback)
+                if (!model.status.active) {
+                    item(contentType = "join") {
+                        JoinControlsCard(
+                            join = model.join,
+                            viewModel = viewModel,
+                        )
+                    }
                 }
                 if (model.host.visible) {
                     item(contentType = "host") {
@@ -271,13 +276,8 @@ private fun MusicTogetherContent(
                         )
                     }
                 }
-                if (!model.status.active) {
-                    item(contentType = "join") {
-                        JoinControlsCard(
-                            join = model.join,
-                            viewModel = viewModel,
-                        )
-                    }
+                item(contentType = "playback") {
+                    PlaybackCard(playback = model.playback)
                 }
             }
 
@@ -335,8 +335,13 @@ private fun MusicTogetherContent(
                     onLeave = viewModel::leaveSession,
                 )
             }
-            item(contentType = "playback") {
-                PlaybackCard(playback = model.playback)
+            if (!model.status.active) {
+                item(contentType = "join") {
+                    JoinControlsCard(
+                        join = model.join,
+                        viewModel = viewModel,
+                    )
+                }
             }
             if (model.host.visible) {
                 item(contentType = "host") {
@@ -347,13 +352,8 @@ private fun MusicTogetherContent(
                     )
                 }
             }
-            if (!model.status.active) {
-                item(contentType = "join") {
-                    JoinControlsCard(
-                        join = model.join,
-                        viewModel = viewModel,
-                    )
-                }
+            item(contentType = "playback") {
+                PlaybackCard(playback = model.playback)
             }
             item(contentType = "participants") {
                 ParticipantsCard(participants = model.participants, viewModel = viewModel)
@@ -716,14 +716,14 @@ private fun HostControlsCard(
             horizontalArrangement = Arrangement.spacedBy(MusicTogetherSpacing.xs),
         ) {
             YumaChip(
-                label = stringResource(R.string.together_lan),
-                selected = !host.onlineMode,
-                onClick = { viewModel.setHostModeOnline(false) },
-            )
-            YumaChip(
                 label = stringResource(R.string.together_online),
                 selected = host.onlineMode,
                 onClick = { viewModel.setHostModeOnline(true) },
+            )
+            YumaChip(
+                label = stringResource(R.string.together_lan),
+                selected = !host.onlineMode,
+                onClick = { viewModel.setHostModeOnline(false) },
             )
         }
         val rowCount = 5
@@ -827,14 +827,14 @@ private fun JoinControlsCard(
             horizontalArrangement = Arrangement.spacedBy(MusicTogetherSpacing.xs),
         ) {
             YumaChip(
-                label = stringResource(R.string.together_join_link),
-                selected = !join.onlineMode,
-                onClick = { if (!join.disabled) viewModel.setJoinModeOnline(false) },
-            )
-            YumaChip(
                 label = stringResource(R.string.together_join_code),
                 selected = join.onlineMode,
                 onClick = { if (!join.disabled) viewModel.setJoinModeOnline(true) },
+            )
+            YumaChip(
+                label = stringResource(R.string.together_join_link),
+                selected = !join.onlineMode,
+                onClick = { if (!join.disabled) viewModel.setJoinModeOnline(false) },
             )
         }
         val rowCount = 1

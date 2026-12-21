@@ -120,18 +120,26 @@ internal class PlayerEventFanout(
         if (joined?.role is TogetherRole.Guest &&
             events.contains(EVENT_PLAY_WHEN_READY_CHANGED)
         ) {
-            if (!joined.roomState.settings.allowGuestsToControlPlayback) {
-                scope.launch(SilentHandler) { queueDelegate.applyRemoteRoomState(joined.roomState, force = true) }
-            } else {
-                val now = SystemClock.elapsedRealtime()
-                val playWhenReady = player.playWhenReady
-                val isEcho =
-                    togetherPlaybackEchoPolicy.isPlayWhenReadyEcho(
-                        snapshot = togetherEchoSnapshot,
-                        playWhenReady = playWhenReady,
-                        nowElapsedMs = now,
-                    )
-                if (!isEcho) {
+            val now = SystemClock.elapsedRealtime()
+            val playWhenReady = player.playWhenReady
+            val isEcho =
+                togetherPlaybackEchoPolicy.isPlayWhenReadyEcho(
+                    snapshot = togetherEchoSnapshot,
+                    playWhenReady = playWhenReady,
+                    nowElapsedMs = now,
+                )
+            if (!isEcho) {
+                if (!joined.roomState.settings.allowGuestsToControlPlayback) {
+                    scope.launch(SilentHandler) {
+                        // Re-read the latest room state inside the coroutine so a
+                        // remote apply in flight cannot be reverted to the previous
+                        // broadcast (which would ping-pong play/pause forever).
+                        val latest = queueDelegate.togetherSessionState.value as? TogetherSessionState.Joined
+                        if (latest?.role is TogetherRole.Guest) {
+                            queueDelegate.applyRemoteRoomState(latest.roomState, force = true)
+                        }
+                    }
+                } else {
                     val action = togetherPlaybackEchoPolicy.buildPlayPauseAction(playWhenReady)
                     queueDelegate.requestTogetherControl(action)
                 }

@@ -35,14 +35,14 @@ fun buildSettingsGroups(
                 items =
                     listOf(
                         SettingsItem(
-                            key = "ai_integration",
-                            icon = painterResource(R.drawable.ai),
-                            iconRes = R.drawable.ai,
-                            title = stringResource(R.string.ai_integration),
-                            subtitle = stringResource(R.string.ai_integration_desc),
-                            accentColor = MaterialTheme.colorScheme.secondary,
-                            transformKey = "settings-ai_integration",
-                            onClick = { navController.navigate("settings/ai_integration") },
+                            key = "music_together",
+                            icon = painterResource(R.drawable.fire),
+                            iconRes = R.drawable.fire,
+                            title = stringResource(R.string.music_together),
+                            subtitle = stringResource(R.string.music_together_desc),
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            transformKey = "settings-music_together",
+                            onClick = { navController.navigate("settings/music_together") },
                         ),
                     ),
             ),

@@ -233,7 +233,12 @@ internal class PlayerStateHandler(
         if (joined?.role is TogetherRole.Guest) {
             if (!togetherPlaybackEchoPolicy.isRemoteApplyingEcho(togetherEchoSnapshot)) {
                 if (!joined.roomState.settings.allowGuestsToControlPlayback) {
-                    scope.launch(SilentHandler) { queueDelegate.applyRemoteRoomState(joined.roomState, force = true) }
+                    scope.launch(SilentHandler) {
+                        val latest = queueDelegate.togetherSessionState.value as? TogetherSessionState.Joined
+                        if (latest?.role is TogetherRole.Guest) {
+                            queueDelegate.applyRemoteRoomState(latest.roomState, force = true)
+                        }
+                    }
                     return
                 }
                 queueDelegate.requestTogetherControl(
@@ -266,7 +271,12 @@ internal class PlayerStateHandler(
         if (joined?.role is TogetherRole.Guest) {
             if (!togetherPlaybackEchoPolicy.isRemoteApplyingEcho(togetherEchoSnapshot)) {
                 if (!joined.roomState.settings.allowGuestsToControlPlayback) {
-                    scope.launch(SilentHandler) { queueDelegate.applyRemoteRoomState(joined.roomState, force = true) }
+                    scope.launch(SilentHandler) {
+                        val latest = queueDelegate.togetherSessionState.value as? TogetherSessionState.Joined
+                        if (latest?.role is TogetherRole.Guest) {
+                            queueDelegate.applyRemoteRoomState(latest.roomState, force = true)
+                        }
+                    }
                     return
                 }
                 queueDelegate.requestTogetherControl(
