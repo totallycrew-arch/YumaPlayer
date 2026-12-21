@@ -1,0 +1,561 @@
+/*
+ * YumaPlayer (2026) | Modified work by MuwMix
+ * ArchiveTune (2026) | Original work by © Rukamori
+ * GPL-3.0 License | Contributors: see git history
+ */
+
+package re.muwmix.yuma.lyrics
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import android.util.LruCache
+import androidx.datastore.preferences.core.Preferences
+import dagger.hilt.android.qualifiers.ApplicationContext
+import re.muwmix.yuma.lyrics.parsing.LrcParser
+import re.muwmix.yuma.lyrics.providers.BetterLyricsProvider
+import re.muwmix.yuma.lyrics.providers.KuGouLyricsProvider
+import re.muwmix.yuma.lyrics.providers.LrcLibLyricsProvider
+import re.muwmix.yuma.lyrics.providers.SimpMusicLyricsProvider
+import re.muwmix.yuma.lyrics.providers.UnisonLyricsProvider
+import re.muwmix.yuma.lyrics.providers.YouLyPlusLyricsProvider
+import re.muwmix.yuma.lyrics.providers.YouTubeLyricsProvider
+import re.muwmix.yuma.lyrics.providers.YouTubeSubtitleLyricsProvider
+import re.muwmix.yuma.network.SharedHttpClients
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.serialization.json.Json
+import re.muwmix.yuma.betterlyrics.BetterLyrics
+import re.muwmix.yuma.constants.EnableBetterLyricsKey
+import re.muwmix.yuma.constants.EnableKugouKey
+import re.muwmix.yuma.constants.EnableLrcLibKey
+import re.muwmix.yuma.constants.EnableSimpMusicLyricsKey
+import re.muwmix.yuma.constants.EnableUnisonLyricsKey
+import re.muwmix.yuma.constants.EnableYouLyPlusLyricsKey
+import re.muwmix.yuma.constants.LyricsProviderOrderKey
+import re.muwmix.yuma.constants.PreferredLyricsProvider
+import re.muwmix.yuma.constants.deserializeLyricsProviderOrder
+import re.muwmix.yuma.db.entities.LyricsEntity.Companion.LYRICS_NOT_FOUND
+import re.muwmix.yuma.innertube.YouTube
+import re.muwmix.yuma.models.MediaMetadata
+import re.muwmix.yuma.utils.GlobalLog
+import re.muwmix.yuma.utils.NetworkConnectivityObserver
+import re.muwmix.yuma.utils.dataStore
+import re.muwmix.yuma.utils.reportException
+import okhttp3.Credentials
+import okhttp3.OkHttpClient
+import java.net.Proxy
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class LyricsHelper
+    @Inject
+    constructor(
+        @ApplicationContext private val context: Context,
+        private val networkConnectivity: NetworkConnectivityObserver,
+    ) {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        init {
+            scope.launch {
+                val preferences = context.dataStore.data.first()
+                SharedLyricsEngine.update(preferences)
+            }
+        }
+
+        private val baseProviders =
+            listOf(
+                BetterLyricsProvider,
+                YouLyPlusLyricsProvider,
+                LrcLibLyricsProvider,
+                KuGouLyricsProvider,
+                SimpMusicLyricsProvider,
+                UnisonLyricsProvider,
+                YouTubeSubtitleLyricsProvider,
+                YouTubeLyricsProvider,
+            )
+
+        private val providerPreferenceKeys: Map<LyricsProvider, Preferences.Key<Boolean>> =
+            mapOf(
+                BetterLyricsProvider to EnableBetterLyricsKey,
+                YouLyPlusLyricsProvider to EnableYouLyPlusLyricsKey,
+                LrcLibLyricsProvider to EnableLrcLibKey,
+                KuGouLyricsProvider to EnableKugouKey,
+                SimpMusicLyricsProvider to EnableSimpMusicLyricsKey,
+                UnisonLyricsProvider to EnableUnisonLyricsKey,
+            )
+
+        private val cacheLock = Any()
+        private var cacheGeneration = 0L
+        private val cache = object : LruCache<RequestKey, CachedResults>(SEARCH_CACHE_BYTES) {
+            override fun sizeOf(key: RequestKey, value: CachedResults): Int =
+                value.results.sumOf { it.lyrics.length.toLong() * 2L }
+                    .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        }
+        private val singleLyricsCache = object : LruCache<RequestKey, String>(SINGLE_CACHE_BYTES) {
+            override fun sizeOf(key: RequestKey, value: String): Int =
+                (value.length.toLong() * 2L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        }
+        private val inFlight = mutableMapOf<RequestKey, CompletableDeferred<String>>()
+        private val providerPermits = Semaphore(MAX_CONCURRENT_PROVIDERS)
+
+        suspend fun getLyrics(
+            mediaMetadata: MediaMetadata,
+            preferredProviderOnly: Boolean = false,
+            forceRefresh: Boolean = false,
+        ): String = withContext(Dispatchers.IO) {
+            val ordered = orderedProviders()
+            val providers = if (preferredProviderOnly) ordered.take(1) else ordered
+            val request = RequestKey(
+                mediaMetadata.id,
+                mediaMetadata.title,
+                mediaMetadata.artists.joinToString { it.name },
+                mediaMetadata.album?.title,
+                mediaMetadata.duration,
+                providers.map { it.name },
+            )
+            if (forceRefresh) invalidateCache(request)
+            getOrFetchLyrics(request, providers)
+        }
+
+        private suspend fun getOrFetchLyrics(
+            request: RequestKey,
+            providers: List<LyricsProvider>,
+        ): String {
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val candidate = CompletableDeferred<String>()
+                val generation: Long
+                val shared: CompletableDeferred<String>
+                synchronized(cacheLock) {
+                    singleLyricsCache.get(request)?.let { return it }
+                    generation = cacheGeneration
+                    shared = inFlight.getOrPut(request) { candidate }
+                }
+                if (shared !== candidate) {
+                    try {
+                        return shared.await()
+                    } catch (e: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        continue
+                    }
+                }
+
+                try {
+                    val lyrics = if (isNetworkAvailable()) {
+                        fetchPriorityLyrics(providers, request)
+                    } else {
+                        LYRICS_NOT_FOUND
+                    }
+                    currentCoroutineContext().ensureActive()
+                    synchronized(cacheLock) {
+                        if (generation == cacheGeneration && lyrics != LYRICS_NOT_FOUND) {
+                            singleLyricsCache.put(request, lyrics)
+                        }
+                    }
+                    shared.complete(lyrics)
+                    return lyrics
+                } catch (e: Throwable) {
+                    synchronized(cacheLock) {
+                        if (inFlight[request] === shared) inFlight.remove(request)
+                    }
+                    shared.completeExceptionally(e)
+                    throw e
+                } finally {
+                    synchronized(cacheLock) {
+                        if (inFlight[request] === shared) inFlight.remove(request)
+                    }
+                }
+            }
+        }
+
+        suspend fun getAllLyrics(
+            mediaId: String,
+            songTitle: String,
+            songArtists: String,
+            songAlbum: String?,
+            duration: Int,
+            forceRefresh: Boolean = false,
+            callback: (LyricsResult) -> Unit,
+        ): Unit = withContext(Dispatchers.IO) {
+            val providers = orderedProviders()
+            val request = RequestKey(
+                mediaId, songTitle, songArtists, songAlbum, duration, providers.map { it.name },
+            )
+            if (forceRefresh) invalidateCache(request)
+            val generation: Long
+            val cached: CachedResults?
+            synchronized(cacheLock) {
+                generation = cacheGeneration
+                cached = cache.get(request)?.takeIf { SystemClock.elapsedRealtime() < it.expiresAt }
+            }
+            if (cached != null) {
+                cached.results.forEach(callback)
+                return@withContext
+            }
+            if (!isNetworkAvailable()) return@withContext
+
+            val results = mutableListOf<IndexedLyrics>()
+            coroutineScope {
+                val channel = Channel<IndexedLyrics>(Channel.UNLIMITED)
+                val producer = launch {
+                    try {
+                        supervisorScope {
+                            providers.forEachIndexed { index, provider ->
+                                launch {
+                                    providerPermits.withPermit {
+                                        try {
+                                            val completed = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                                                provider.getAllLyrics(
+                                                    mediaId, songTitle, songArtists, songAlbum, duration,
+                                                ) { lyrics ->
+                                                    channel.trySend(IndexedLyrics(index, LyricsResult(provider.name, lyrics)))
+                                                }
+                                                currentCoroutineContext().ensureActive()
+                                                true
+                                            }
+                                            if (completed == null) logTimeout(provider)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            reportException(e)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        channel.close()
+                    }
+                }
+                try {
+                    for (result in channel) {
+                        val normalized = withContext(Dispatchers.Default) {
+                            LrcParser.lyricsOrNotFound(result.result.lyrics)
+                        }
+                        if (normalized == LYRICS_NOT_FOUND) continue
+                        val entry = result.copy(result = result.result.copy(lyrics = normalized))
+                        if (results.any { it.result == entry.result }) continue
+                        results += entry
+                        callback(entry.result)
+                    }
+                } finally {
+                    producer.cancel()
+                    channel.cancel()
+                }
+            }
+            if (results.isNotEmpty()) {
+                synchronized(cacheLock) {
+                    if (generation == cacheGeneration) {
+                        cache.put(
+                            request,
+                            CachedResults(
+                                results
+                                    .sortedWith(
+                                        compareByDescending<IndexedLyrics> { lyricsQuality(it.result.lyrics) }
+                                            .thenBy { it.index },
+                                    )
+                                    .map { it.result },
+                                SystemClock.elapsedRealtime() + SEARCH_CACHE_TTL_MS,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        private suspend fun fetchPriorityLyrics(
+            providers: List<LyricsProvider>,
+            request: RequestKey,
+        ): String = supervisorScope {
+            if (providers.isEmpty()) return@supervisorScope LYRICS_NOT_FOUND
+            val pending = providers.mapIndexed { index, provider ->
+                async(Dispatchers.IO) {
+                    providerPermits.withPermit {
+                        fetchProviderLyrics(provider, request)?.let { lyrics ->
+                            withContext(Dispatchers.Default) {
+                                Candidate(index, lyrics, lyricsQuality(lyrics))
+                            }
+                        }
+                    }
+                }
+            }.toMutableList()
+            val jobs = pending.toList()
+            val completed = BooleanArray(providers.size)
+            var best: Candidate? = null
+            var deadline = SystemClock.elapsedRealtime() + FETCH_TIMEOUT_MS
+            try {
+                while (pending.isNotEmpty()) {
+                    val remaining = deadline - SystemClock.elapsedRealtime()
+                    if (remaining <= 0L) break
+                    val (finished, result) = withTimeoutOrNull(remaining) {
+                        select<Pair<Deferred<Candidate?>, Candidate?>> {
+                            pending.forEach { deferred ->
+                                deferred.onAwait { deferred to it }
+                            }
+                        }
+                    } ?: break
+                    completed[jobs.indexOf(finished)] = true
+                    pending.remove(finished)
+                    if (result != null) {
+                        val previous = best
+                        if (previous == null || result.quality > previous.quality ||
+                            (result.quality == previous.quality && result.index < previous.index)
+                        ) {
+                            best = result
+                        }
+                        val grace = if (best.quality == WORD_SYNCED_QUALITY) {
+                            PROVIDER_PRIORITY_GRACE_MS
+                        } else {
+                            QUALITY_GRACE_MS
+                        }
+                        deadline = minOf(deadline, SystemClock.elapsedRealtime() + grace)
+                    }
+                    val selected = best
+                    if (selected?.quality == WORD_SYNCED_QUALITY &&
+                        (0 until selected.index).all { completed[it] }
+                    ) break
+                }
+                best?.lyrics ?: LYRICS_NOT_FOUND
+            } finally {
+                jobs.forEach { it.cancel() }
+            }
+        }
+
+        private suspend fun fetchProviderLyrics(
+            provider: LyricsProvider,
+            request: RequestKey,
+        ): String? =
+            try {
+                val result = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                    provider.getLyrics(
+                        request.mediaId, request.title, request.artists, request.album, request.duration,
+                    ).also { currentCoroutineContext().ensureActive() }
+                }
+                if (result == null) {
+                    logTimeout(provider)
+                    null
+                } else {
+                    result.fold(
+                        onSuccess = { lyrics ->
+                            withContext(Dispatchers.Default) {
+                                LrcParser.lyricsOrNotFound(lyrics).takeIf { it != LYRICS_NOT_FOUND }
+                            }
+                        },
+                        onFailure = {
+                            if (it is CancellationException) throw it
+                            reportException(it)
+                            null
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportException(e)
+                null
+            }
+
+        private fun lyricsQuality(lyrics: String): Int = when {
+            LrcParser.hasWordSyncedLyrics(lyrics) -> WORD_SYNCED_QUALITY
+            LrcParser.isTtml(lyrics) || LrcParser.isLineSyncedLrc(lyrics) -> 1
+            else -> 0
+        }
+
+        private fun logTimeout(provider: LyricsProvider) {
+            GlobalLog.append(Log.WARN, "LyricsHelper", "Lyrics request timed out: ${provider.name}")
+        }
+
+        private fun isNetworkAvailable(): Boolean =
+            try {
+                networkConnectivity.isCurrentlyConnected()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportException(e)
+                true
+            }
+
+        internal suspend fun orderedProviders(): List<LyricsProvider> {
+            val preferences = context.dataStore.data.first()
+            val orderStr = preferences[LyricsProviderOrderKey]
+            val orderedEnums = deserializeLyricsProviderOrder(orderStr)
+            val providerMap: Map<PreferredLyricsProvider, LyricsProvider> =
+                mapOf(
+                    PreferredLyricsProvider.LRCLIB to LrcLibLyricsProvider,
+                    PreferredLyricsProvider.KUGOU to KuGouLyricsProvider,
+                    PreferredLyricsProvider.BETTER_LYRICS to BetterLyricsProvider,
+                    PreferredLyricsProvider.YOULY_PLUS to YouLyPlusLyricsProvider,
+                    PreferredLyricsProvider.SIMPMUSIC to SimpMusicLyricsProvider,
+                    PreferredLyricsProvider.UNISON to UnisonLyricsProvider,
+                )
+            val userOrdered = orderedEnums.mapNotNull { providerMap[it] }
+            val rest = baseProviders.filterNot { it in userOrdered }
+            return (userOrdered + rest).distinct().filter { provider ->
+                providerPreferenceKeys[provider]?.let { preferences[it] } ?: true
+            }
+        }
+
+        fun cancelCurrentLyricsJob() {
+        }
+
+        fun clearCache() {
+            synchronized(cacheLock) {
+                cacheGeneration++
+                cache.evictAll()
+                singleLyricsCache.evictAll()
+                inFlight.clear()
+            }
+        }
+
+        private fun invalidateCache(request: RequestKey) {
+            synchronized(cacheLock) {
+                cacheGeneration++
+                cache.remove(request)
+                singleLyricsCache.remove(request)
+                inFlight.remove(request)
+            }
+        }
+
+        private data class RequestKey(
+            val mediaId: String,
+            val title: String,
+            val artists: String,
+            val album: String?,
+            val duration: Int,
+            val providers: List<String>,
+        )
+
+        private data class CachedResults(
+            val results: List<LyricsResult>,
+            val expiresAt: Long,
+        )
+
+        private data class IndexedLyrics(
+            val index: Int,
+            val result: LyricsResult,
+        )
+
+        private data class Candidate(
+            val index: Int,
+            val lyrics: String,
+            val quality: Int,
+        )
+
+        companion object {
+            private const val SEARCH_CACHE_BYTES = 8 * 1024 * 1024
+            private const val SINGLE_CACHE_BYTES = 4 * 1024 * 1024
+            private const val MAX_CONCURRENT_PROVIDERS = 6
+            private const val FETCH_TIMEOUT_MS = 12_000L
+            private const val PROVIDER_TIMEOUT_MS = 8_000L
+            private const val QUALITY_GRACE_MS = 3_000L
+            private const val PROVIDER_PRIORITY_GRACE_MS = 350L
+            private const val SEARCH_CACHE_TTL_MS = 120_000L
+            private const val WORD_SYNCED_QUALITY = 2
+        }
+    }
+
+data class LyricsResult(
+    val providerName: String,
+    val lyrics: String,
+)
+
+object SharedLyricsEngine {
+    private val lock = Any()
+
+    @Volatile
+    var okHttpClient: OkHttpClient = createOkHttpClient()
+        private set
+
+    @Volatile
+    var httpClient: HttpClient = createHttpClient(okHttpClient)
+        private set
+
+    init {
+        BetterLyrics.setClient(httpClient)
+    }
+
+    fun createOkHttpClient(): OkHttpClient =
+        SharedHttpClients.newOkHttpClient {
+            dns(YouTube.dns)
+            proxy(YouTube.streamOkHttpProxy)
+            val username = YouTube.proxyUsername
+            val password = YouTube.proxyPassword
+            if (!username.isNullOrBlank() && !password.isNullOrBlank()) {
+                proxyAuthenticator { _, response ->
+                    val credential = Credentials.basic(username, password)
+                    response.request
+                        .newBuilder()
+                        .header("Proxy-Authorization", credential)
+                        .build()
+                }
+            }
+            connectTimeout(15, TimeUnit.SECONDS)
+            readTimeout(20, TimeUnit.SECONDS)
+            writeTimeout(20, TimeUnit.SECONDS)
+        }
+
+    fun createHttpClient(okHttp: OkHttpClient = createOkHttpClient()): HttpClient =
+        HttpClient(OkHttp) {
+            engine {
+                preconfigured = okHttp
+            }
+            install(ContentNegotiation) {
+                json(
+                    Json {
+                        isLenient = true
+                        ignoreUnknownKeys = true
+                        explicitNulls = false
+                        coerceInputValues = true
+                    }
+                )
+            }
+            install(HttpTimeout) {
+                requestTimeoutMillis = 20_000
+                connectTimeoutMillis = 15_000
+                socketTimeoutMillis = 20_000
+            }
+            expectSuccess = false
+        }
+
+    fun update(preferences: Preferences? = null) {
+        synchronized(lock) {
+            val oldClient = httpClient
+            val newOkHttp = createOkHttpClient()
+            val newClient = createHttpClient(newOkHttp)
+
+            okHttpClient = newOkHttp
+            httpClient = newClient
+
+            BetterLyrics.setClient(newClient)
+
+            runCatching { oldClient.close() }
+        }
+    }
+}

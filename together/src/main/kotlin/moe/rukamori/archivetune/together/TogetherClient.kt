@@ -7,7 +7,6 @@
 package moe.rukamori.archivetune.together
 
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.header
@@ -104,21 +103,22 @@ class TogetherClient(
     private val log: TogetherLog = TogetherLog.NoOp,
     private val elapsedRealtimeMs: () -> Long = DefaultElapsedRealtimeMs,
 ) {
-    private val client =
-        HttpClient(OkHttp) {
-            engine {
-                config {
-                    connectTimeout(15, TimeUnit.SECONDS)
-                    readTimeout(30, TimeUnit.SECONDS)
-                    writeTimeout(15, TimeUnit.SECONDS)
-                    pingInterval(25, TimeUnit.SECONDS)
-                    retryOnConnectionFailure(true)
-                }
-            }
+    private var client: HttpClient? = null
+
+    private fun getOrCreateClient(): HttpClient =
+        client ?: TogetherHttpClients.newKtorClient(
+            okHttpConfigure = {
+                connectTimeout(15, TimeUnit.SECONDS)
+                readTimeout(30, TimeUnit.SECONDS)
+                writeTimeout(15, TimeUnit.SECONDS)
+                pingInterval(25, TimeUnit.SECONDS)
+                retryOnConnectionFailure(true)
+            },
+        ) {
             install(WebSockets) {
                 pingIntervalMillis = 25_000
             }
-        }
+        }.also { client = it }
 
     private val scope =
         CoroutineScope(
@@ -159,7 +159,7 @@ class TogetherClient(
             var lastError: Throwable? = null
             for (candidate in urls) {
                 try {
-                    client.webSocket(
+                    getOrCreateClient().webSocket(
                         urlString = candidate,
                         request = {
                             if (token != null) header("Authorization", "Bearer $token")
@@ -210,7 +210,7 @@ class TogetherClient(
             var lastError: Throwable? = null
             for (candidate in urls) {
                 try {
-                    client.webSocket(
+                    getOrCreateClient().webSocket(
                         urlString = candidate,
                         request = {
                             if (token != null) header("Authorization", "Bearer $token")

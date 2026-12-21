@@ -6,8 +6,6 @@
 
 package moe.rukamori.archivetune.together
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -71,16 +69,14 @@ class TogetherOnlineApi(
         }
 
     private val client =
-        HttpClient(OkHttp) {
-            engine {
-                config {
-                    connectTimeout(15, TimeUnit.SECONDS)
-                    readTimeout(15, TimeUnit.SECONDS)
-                    writeTimeout(15, TimeUnit.SECONDS)
-                    retryOnConnectionFailure(true)
-                }
-            }
-        }
+        TogetherHttpClients.newKtorClient(
+            okHttpConfigure = {
+                connectTimeout(15, TimeUnit.SECONDS)
+                readTimeout(15, TimeUnit.SECONDS)
+                writeTimeout(15, TimeUnit.SECONDS)
+                retryOnConnectionFailure(true)
+            },
+        )
 
     private suspend fun <T> withRetry(
         maxAttempts: Int = 2,

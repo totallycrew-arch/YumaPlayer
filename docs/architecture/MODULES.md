@@ -66,7 +66,7 @@ YumaPlayer consists of **24 Gradle modules** (SSoT: `settings.gradle.kts` — `:
   - **Rule:** Pure UI, no business logic, no dependency on `:app` or `:database`.
 
 ### 💾 Persistence
-- **`:database`** (`namespace moe.rukamori.archivetune.database`, Room `CURRENT_VERSION = 39`; SSoT: `MusicDatabase.kt`)
+- **`:database`** (`namespace re.muwmix.yuma.database`, Room `CURRENT_VERSION = 39`; SSoT: `MusicDatabase.kt`)
   - **Responsibility:** Room facade (`db/MusicDatabase.kt`), `db/entities/`, KSP schema snapshots (`schemas/`).
   - **Rule:** Entities must not leak into Composables unmapped (known debt, see `LEGACY_WARNING.md` §B6).
 
@@ -83,8 +83,8 @@ YumaPlayer consists of **24 Gradle modules** (SSoT: `settings.gradle.kts` — `:
 ### ⚙️ Core Infrastructure
 - **`:core`** — Shared pure-Kotlin logic: `core/common/math/` (`lerp3`, palette/color/image math), `core/model/packed/` models.
 - **`:core:innertube`** — InnerTube API client for YouTube Music (`InnerTube.kt`, `YouTube.kt` facade, `utils/`, `pages/`, `models/`, `proxy/`).
-- **`:core:audio-dsp`** (`namespace moe.rukamori.archivetune.audiodsp`, Android library, deps: `media3-common`/`media3`, `org.json`, `timber`, `kotlinx-coroutines-core` only) — Playback DSP single home: models (`AutomixModels`, `TrackAnalysisResult`, `FloatChunkList`), planner + math (`TransitionPlanner`, `MusicServiceCrossfadeMath`), constants (`CrossfadeConstants`), Media3 DSP (`DjFilterAudioProcessor`), forwarding set (`DualForwardingPlayer`, `PlayerRole`, role holder, `shouldUseLegacyPath`), deck interfaces (`AudioDeck`, `DeckController`), config/store DTOs (`CrossfadeConfig`, `CrossfadeTarget`, `AnalysisStore`).
-- **`:together`** (pure JVM, deps: Ktor client/server + kotlinx-serialization + coroutines only) — Music Together shared protocol (ADR-016): wire models, JSON codec, guest planner + playback-sync math, REST/WS clients (`TogetherOnlineApi`, `TogetherClient`, `TogetherOnlineHost`), online endpoint resolution (`TogetherOnlineEndpoint`), and the LAN `TogetherServer`. Consumed by `:app` and the desktop client; platform seams are `TogetherOnlineConfigStore`, `TogetherLog`, and the injected elapsed-realtime clock (`DefaultElapsedRealtimeMs`).
+- **`:core:audio-dsp`** (`namespace re.muwmix.yuma.audiodsp`, Android library, deps: `media3-common`/`media3`, `org.json`, `timber`, `kotlinx-coroutines-core` only) — Playback DSP single home: models (`AutomixModels`, `TrackAnalysisResult`, `FloatChunkList`), planner + math (`TransitionPlanner`, `MusicServiceCrossfadeMath`), constants (`CrossfadeConstants`), Media3 DSP (`DjFilterAudioProcessor`), forwarding set (`DualForwardingPlayer`, `PlayerRole`, role holder, `shouldUseLegacyPath`), deck interfaces (`AudioDeck`, `DeckController`), config/store DTOs (`CrossfadeConfig`, `CrossfadeTarget`, `AnalysisStore`).
+- **`:together`** (pure JVM, deps: Ktor client/server + kotlinx-serialization + coroutines only) — Music Together shared protocol (ADR-017): wire models, JSON codec, guest planner + playback-sync math, REST/WS clients (`TogetherOnlineApi`, `TogetherClient`, `TogetherOnlineHost`), online endpoint resolution (`TogetherOnlineEndpoint`), and the LAN `TogetherServer`. Consumed by `:app` and the desktop client; platform seams are `TogetherOnlineConfigStore`, `TogetherLog`, and the injected elapsed-realtime clock (`DefaultElapsedRealtimeMs`).
 - **Responsibility:** Shared domain abstractions, common models, and application-wide utilities.
 - **Rule:** Single source of truth for shared contracts; `:core` stays free of Android UI imports. Playback DSP lives only in `:core:audio-dsp` — no DSP/math duplicates in `:app` (only typealias-compat shims where noted); no `:database`, Hilt-app, DataStore-keys, or Compose imports in `:core:audio-dsp`.
 

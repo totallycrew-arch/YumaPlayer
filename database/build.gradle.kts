@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "moe.rukamori.archivetune.database"
+    namespace = "re.muwmix.yuma.database"
     compileSdk = 37
 
     defaultConfig {
@@ -45,6 +45,8 @@ dependencies {
 
     implementation(project(":core"))
     implementation(project(":designsystem"))
+
+    testImplementation(libs.junit)
 
     androidTestImplementation(libs.room.testing)
     androidTestImplementation(libs.androidx.test.runner)

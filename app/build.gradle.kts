@@ -46,7 +46,7 @@ val hasReleaseSigningConfig =
 val isCanary = findProperty("canary")?.toString()?.toBoolean() == true
 
 android {
-    namespace = "moe.rukamori.archivetune"
+    namespace = "re.muwmix.yuma"
     compileSdk = 37
 
     defaultConfig {
@@ -264,7 +264,7 @@ android {
     }
 
     androidResources {
-        generateLocaleConfig = true
+        generateLocaleConfig = false
     }
 
     packaging {
@@ -289,6 +289,29 @@ kotlin {
     jvmToolchain(21)
 }
 
+composeCompiler {
+    // Computed eagerly at configuration time so reading startParameter during task execution does not break configuration cache.
+    val buildingReleaseLike = gradle.startParameter.taskNames.any { name ->
+        name.contains("Release", ignoreCase = true) ||
+            name.contains("Profile", ignoreCase = true)
+    }
+    val buildingProfile = gradle.startParameter.taskNames.any { name ->
+        name.contains("Profile", ignoreCase = true)
+    }
+    includeSourceInformation.set(!buildingReleaseLike)
+    // Strip per-composable trace markers in release builds while preserving them for profile traces.
+    includeTraceMarkers.set(!buildingReleaseLike || buildingProfile)
+
+    if (project.hasProperty("composeMetrics")) {
+        metricsDestination.set(layout.buildDirectory.dir("compose-metrics"))
+        reportsDestination.set(layout.buildDirectory.dir("compose-reports"))
+    }
+
+    stabilityConfigurationFiles.add(
+        rootProject.layout.projectDirectory.file("compose_compiler_config.conf")
+    )
+}
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
@@ -304,6 +327,7 @@ implementation(libs.androidx.foundation.layout)
 
     implementation(libs.activity)
     implementation(libs.core.splashscreen)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.navigation)
     implementation(libs.hilt.navigation)
     implementation(libs.datastore)
@@ -345,8 +369,6 @@ implementation(libs.androidx.foundation.layout)
 
     implementation(libs.shimmer)
     implementation(libs.lottie.compose)
-    implementation(libs.haze)
-    implementation(libs.haze.blur)
     implementation(libs.graphics.shapes)
 
     implementation(libs.google.material)
@@ -357,6 +379,7 @@ implementation(libs.androidx.foundation.layout)
     implementation("androidx.glance:glance-material3:1.1.1")
 
     implementation(libs.media3)
+    implementation("androidx.media3:media3-exoplayer-dash:${libs.versions.media3.get()}")
     implementation("androidx.media3:media3-exoplayer-hls:${libs.versions.media3.get()}")
     implementation(libs.media3.session)
     implementation(libs.media3.okhttp)

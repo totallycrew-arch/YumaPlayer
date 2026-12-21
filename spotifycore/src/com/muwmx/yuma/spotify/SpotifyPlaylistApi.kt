@@ -4,15 +4,15 @@
  * GPL-3.0 License | Contributors: see git history
  */
 
-package moe.rukamori.archivetune.spotify
+package re.muwmix.yuma.spotify
 
-import moe.rukamori.archivetune.spotify.Spotify.PlaylistItemRef
-import moe.rukamori.archivetune.spotify.api.SpotifyPlaylistMutationApi
-import moe.rukamori.archivetune.spotify.api.SpotifyPlaylistQueryApi
-import moe.rukamori.archivetune.spotify.models.SpotifyLibraryItem
-import moe.rukamori.archivetune.spotify.models.SpotifyPaging
-import moe.rukamori.archivetune.spotify.models.SpotifyPlaylist
-import moe.rukamori.archivetune.spotify.models.SpotifyPlaylistTrack
+import re.muwmix.yuma.spotify.Spotify.PlaylistItemRef
+import re.muwmix.yuma.spotify.api.SpotifyPlaylistMutationApi
+import re.muwmix.yuma.spotify.api.SpotifyPlaylistQueryApi
+import re.muwmix.yuma.spotify.models.SpotifyLibraryItem
+import re.muwmix.yuma.spotify.models.SpotifyPaging
+import re.muwmix.yuma.spotify.models.SpotifyPlaylist
+import re.muwmix.yuma.spotify.models.SpotifyPlaylistTrack
 
 object SpotifyPlaylistApi {
     suspend fun myPlaylists(
@@ -48,17 +48,35 @@ object SpotifyPlaylistApi {
     ): Result<SpotifyPlaylist> =
         SpotifyPlaylistMutationApi.createPlaylist(name, description, isPublic)
 
+    suspend fun renamePlaylist(
+        playlistId: String,
+        newName: String,
+    ): Result<Unit> =
+        SpotifyPlaylistMutationApi.renamePlaylist(playlistId, newName)
+
     suspend fun addTracksToPlaylist(
         playlistId: String,
         trackUris: List<String>,
     ): Result<Unit> =
         SpotifyPlaylistMutationApi.addTracksToPlaylist(playlistId, trackUris)
 
+    suspend fun removeTrackFromPlaylist(
+        playlistId: String,
+        trackUri: String,
+        occurrence: Int = 0,
+    ): Result<Unit> =
+        SpotifyPlaylistMutationApi.removeTrackFromPlaylist(playlistId, trackUri, occurrence)
+
     suspend fun removeTracksFromPlaylist(
         playlistId: String,
         items: List<PlaylistItemRef>,
     ): Result<Unit> =
         SpotifyPlaylistMutationApi.removeTracksFromPlaylist(playlistId, items)
+
+    suspend fun unfollowPlaylist(
+        playlistId: String,
+    ): Result<Unit> =
+        SpotifyPlaylistMutationApi.unfollowPlaylist(playlistId)
 
     suspend fun moveItemsInPlaylist(
         playlistId: String,

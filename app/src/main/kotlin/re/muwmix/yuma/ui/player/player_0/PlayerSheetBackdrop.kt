@@ -1,0 +1,188 @@
+/*
+ * YumaPlayer (2026) | Original work by MuwMix
+ * https://github.com/MuwMx/YumaPlayer
+ * GPL-3.0 License | Contributors: see git history
+ */
+
+package re.muwmix.yuma.ui.player.player_0
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import re.muwmix.yuma.constants.BlurNavBarKey
+import re.muwmix.yuma.constants.DisableBlurKey
+import re.muwmix.yuma.ui.component.glass.FrostedChromeGlass
+import re.muwmix.yuma.ui.component.glass.GlassState
+import re.muwmix.yuma.ui.component.glass.drawChromeOutline
+import re.muwmix.yuma.ui.settings.SettingsDimensions
+import re.muwmix.yuma.utils.rememberPreference
+
+@Composable
+internal fun rememberBackgroundGradient(gradientColor: Int): Brush {
+    val defaultContainer = MaterialTheme.colorScheme.surfaceContainer
+    val color = remember(gradientColor, defaultContainer) {
+        if (gradientColor != 0) Color(gradientColor) else defaultContainer
+    }
+
+    return remember(color) {
+        Brush.verticalGradient(
+            colors = listOf(color, color),
+        )
+    }
+}
+
+@Composable
+internal fun PlayerSheetGlassUnderlay(
+    glassState: GlassState?,
+    pureBlack: Boolean = false,
+    gradientColor: Int = 0,
+    blurNavBar: Boolean? = null,
+    expansionFractionProvider: () -> Float = { 0f },
+    modifier: Modifier = Modifier,
+) {
+    val (blurNavBarPref) = rememberPreference(BlurNavBarKey, defaultValue = true)
+    val (disableBlur) = rememberPreference(DisableBlurKey, defaultValue = false)
+    val effectiveBlurNavBar = blurNavBar ?: blurNavBarPref
+
+    if (glassState == null || !effectiveBlurNavBar || disableBlur) return
+
+    val currentProvider by rememberUpdatedState(expansionFractionProvider)
+    val isBlurEnabled by remember {
+        derivedStateOf { currentProvider() < 0.99f }
+    }
+    if (!isBlurEnabled) return
+
+    val defaultContainer = MaterialTheme.colorScheme.surfaceContainer
+    val tintColor = remember(pureBlack, gradientColor, defaultContainer) {
+        if (pureBlack) Color.Black
+        else if (gradientColor != 0) Color(gradientColor)
+        else defaultContainer
+    }
+    val foundationColor = if (pureBlack) Color.Black else defaultContainer
+
+    FrostedChromeGlass(
+        state = glassState,
+        pureBlack = pureBlack,
+        tintColor = tintColor,
+        tintAlpha = 0.48f,
+        foundationColor = foundationColor,
+        modifier = modifier,
+    )
+}
+
+internal fun Modifier.playerSheetBackdrop(
+    glassState: GlassState?,
+    backgroundBrush: Brush,
+    pureBlack: Boolean = false,
+    blurNavBar: Boolean? = null,
+    expansionFractionProvider: () -> Float = { 0f },
+): Modifier = this.composed {
+    val (blurNavBarPref) = rememberPreference(BlurNavBarKey, defaultValue = true)
+    val (disableBlur) = rememberPreference(DisableBlurKey, defaultValue = false)
+    val effectiveBlurNavBar = blurNavBar ?: blurNavBarPref
+
+    val baseBackground = if (pureBlack) {
+        Modifier.background(Color.Black)
+    } else {
+        Modifier.background(backgroundBrush)
+    }
+
+    if (glassState != null && effectiveBlurNavBar && !disableBlur) {
+        val currentProvider by rememberUpdatedState(expansionFractionProvider)
+        val isBlurEnabled by remember {
+            derivedStateOf { currentProvider() < 0.99f }
+        }
+        if (isBlurEnabled) {
+            Modifier
+        } else {
+            baseBackground
+        }
+    } else {
+        baseBackground
+    }
+}
+
+internal fun Modifier.playerSheetGlassBorder(
+    expansionFractionProvider: () -> Float,
+    density: Density,
+): Modifier = this.drawWithCache {
+    onDrawWithContent {
+        val fraction = expansionFractionProvider()
+        drawContent()
+
+        if (fraction < SettingsDimensions.FullyExpandedThreshold) {
+            val borderFade = (1f - (fraction / SettingsDimensions.ExpansionThresholdFraction)).coerceIn(0f, 1f)
+            if (borderFade > 0f) {
+                val radiusPx = with(density) {
+                    androidx.compose.ui.unit.lerp(32.dp, 0.dp, fraction.coerceIn(0f, 1f)).toPx()
+                }
+                drawChromeOutline(
+                    topLeft = Offset.Zero,
+                    size = size,
+                    cornerRadius = radiusPx,
+                    alpha = borderFade,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberPlayerSheetPillShape(
+    density: Density,
+    expansionFraction: Animatable<Float, *>,
+    isDocked: Boolean = true,
+): Shape = remember(density, isDocked) {
+    object : Shape {
+        override fun createOutline(
+            size: Size,
+            layoutDirection: LayoutDirection,
+            density: Density
+        ): Outline {
+            if (size.width <= 0f || size.height <= 0f) return Outline.Rectangle(Rect.Zero)
+            val fraction = expansionFraction.value
+            if (fraction >= 0.99f) return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
+            val topRadiusPx = with(density) {
+                androidx.compose.ui.unit.lerp(32.dp, 0.dp, fraction.coerceIn(0f, 1f)).toPx()
+            }
+            val bottomCornerDp = if (isDocked) 10.dp else 28.dp
+            val bottomRadiusPx = with(density) {
+                androidx.compose.ui.unit.lerp(bottomCornerDp, 0.dp, fraction.coerceIn(0f, 1f)).toPx()
+            }
+            val topCorner = CornerRadius(topRadiusPx, topRadiusPx)
+            val bottomCorner = CornerRadius(bottomRadiusPx, bottomRadiusPx)
+            return Outline.Rounded(
+                RoundRect(
+                    left = 0f,
+                    top = 0f,
+                    right = size.width,
+                    bottom = size.height,
+                    topLeftCornerRadius = topCorner,
+                    topRightCornerRadius = topCorner,
+                    bottomRightCornerRadius = bottomCorner,
+                    bottomLeftCornerRadius = bottomCorner
+                )
+            )
+        }
+    }
+}

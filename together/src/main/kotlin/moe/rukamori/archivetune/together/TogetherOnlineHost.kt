@@ -6,8 +6,6 @@
 
 package moe.rukamori.archivetune.together
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.header
@@ -55,16 +53,15 @@ class TogetherOnlineHost(
     private val onError: (Throwable) -> Unit = {},
 ) {
     private val client =
-        HttpClient(OkHttp) {
-            engine {
-                config {
-                    connectTimeout(15, TimeUnit.SECONDS)
-                    readTimeout(30, TimeUnit.SECONDS)
-                    writeTimeout(15, TimeUnit.SECONDS)
-                    pingInterval(25, TimeUnit.SECONDS)
-                    retryOnConnectionFailure(true)
-                }
-            }
+        TogetherHttpClients.newKtorClient(
+            okHttpConfigure = {
+                connectTimeout(15, TimeUnit.SECONDS)
+                readTimeout(30, TimeUnit.SECONDS)
+                writeTimeout(15, TimeUnit.SECONDS)
+                pingInterval(25, TimeUnit.SECONDS)
+                retryOnConnectionFailure(true)
+            },
+        ) {
             install(WebSockets) {
                 pingIntervalMillis = 25_000
             }

@@ -21,9 +21,10 @@ Each record captures the context, decision, rationale, and consequences of a key
 - **[ADR-012](#adr-012-room-persistence-extracted-into-database-module)** — Room Persistence Extracted into `:database` Module
 - **[ADR-013](#adr-013-dual-player-crossfade-engine)** — Dual-Player Crossfade Engine
 - **[ADR-014](#adr-014-playback-monolith-decomposition--subsystem-coordinator-architecture)** — Playback Monolith Decomposition & Subsystem Coordinator Architecture
-- **[ADR-015](#adr-015-compose-multiplatform-desktop-target--vlcj-playback)** — Compose Multiplatform Desktop Target & vlcj Playback
-- **[ADR-016](#adr-016-together-protocol-extracted-into-together-module)** — Together Protocol Extracted into `:together` Module
-- **[ADR-017](#adr-017-spicetify-extension-as-desktop-listen-along-vehicle)** — Spicetify Extension as Desktop Listen-Along Vehicle
+- **[ADR-015](#adr-015-youtube-video-subsystem)** — YouTube Video Subsystem (Dual-Player Video, Immersive Layer, OMV Priority & Half-Open Queue)
+- **[ADR-016](#adr-016-compose-multiplatform-desktop-target--vlcj-playback)** — Compose Multiplatform Desktop Target & vlcj Playback
+- **[ADR-017](#adr-017-together-protocol-extracted-into-together-module)** — Together Protocol Extracted into `:together` Module
+- **[ADR-018](#adr-018-spicetify-extension-as-desktop-listen-along-vehicle)** — Spicetify Extension as Desktop Listen-Along Vehicle
 
 ---
 
@@ -31,7 +32,7 @@ Each record captures the context, decision, rationale, and consequences of a key
 
 - **Status:** Accepted
 - **Context:** Music players require distinct visual identity, high contrast legibility, and rich motion while maintaining standard Android accessibility.
-- **Decision:** Adopt Material 3 Expressive principles as the foundation for Yuma Design System (YDS 2.2). Customize shapes (squircled corners, custom radii), elevation, and expressive motion curves.
+- **Decision:** Adopt Material 3 Expressive principles as the foundation for Yuma Design System (YDS 2.3). Customize shapes (squircled corners, custom radii), elevation, and expressive motion curves.
 - **Consequences:**
   - *Positive:* Unique music-centric aesthetic, smooth spring animations, unified design tokens.
   - *Negative:* Most UI components should be built through Yuma UI Kit wrappers rather than consuming raw Material 3 components directly.
@@ -168,7 +169,7 @@ Each record captures the context, decision, rationale, and consequences of a key
 
 - **Status:** Accepted
 - **Context:** The Room persistence layer (`MusicDatabase`, entity files under `db/entities/`, universal migration machinery) lived inside `:app` next to UI and playback code, coupling the user library to the composition root's build and lifecycle.
-- **Decision:** Extract persistence into a dedicated `:database` Android library module (`namespace moe.rukamori.archivetune.database`, KSP schema snapshots under `database/schemas/`; current `CURRENT_VERSION = 39` in `MusicDatabase.kt`). `:app` consumes it as a library dependency; entities and migrations evolve behind the module boundary.
+- **Decision:** Extract persistence into a dedicated `:database` Android library module (`namespace re.muwmix.yuma.database`, KSP schema snapshots under `database/schemas/`; current `CURRENT_VERSION = 39` in `MusicDatabase.kt`). `:app` consumes it as a library dependency; entities and migrations evolve behind the module boundary.
 - **Consequences:**
   - *Positive:* Library storage builds and versions independently of UI/playback; schema snapshots are pinned per Room version via KSP.
   - *Negative:* `fallbackToDestructiveMigration` and `UniversalMigration` reconciliation now span a module boundary, so schema mistakes surface as cross-module migration failures (see `LEGACY_WARNING.md` §B2).
@@ -222,7 +223,22 @@ Each record captures the context, decision, rationale, and consequences of a key
 
 ---
 
-## ADR-015: Compose Multiplatform Desktop Target & vlcj Playback
+## ADR-015: YouTube Video Subsystem
+
+- **Status:** Accepted
+- **Context:** Playing Official Music Videos (OMVs) synchronized with high-bitrate audio playback (YouTube Music or FLAC) requires a dedicated video decoder pipeline that does not interrupt `MusicService` audio decks, supports both cover-slot and full-bleed immersive video modes, arbitrates cleanly against Canvas artwork loops, and coordinates with half-open queue/lyrics sheets and live glass backdrops.
+- **Decision:**
+  1. **Dual-Player Video Synchronization:** Isolate video decoding in `YouTubeVideoSession` / `YouTubeVideoSessions` (independent muted `ExoPlayer` on a dedicated `YouTubeVideo` `HandlerThread`), driven by `DriveYouTubeVideo` to track the active audio position, playback rate, and `CounterpartPositionMap` offsets without touching `MusicService` audio decks or `MediaSession`.
+  2. **Immersive Video Layer & Live Backdrop:** Render full-bleed video in `ImmersiveVideoLayer` (and cover-slot video in `VideoCoverOverlay`) via `YouTubeVideoSurface`, sharing `VideoFrameSampler` + fused `analyzeVideoFrame` for letterbox crop stabilization and live ambient backdrop colors, and publishing frames to `LocalCanvasGlassState` (`PlayerCoverGlow`) with mandatory `discard()` on dispose.
+  3. **OMV Priority Over Canvas:** `TrackVideoResolver` (`rememberResolvedTrackVideo` / `LocalResolvedTrackVideo`) resolves OMV counterparts via `MusicVideoResolver` + `MusicVideoMatcher` with a 500ms track-switch debounce. When `ResolvedTrackVideo.hasCandidate` is true, YouTube video takes priority over Canvas artwork loops.
+  4. **Half-Open Queue & Overlay Integration:** `VideoCoverOverlay` and `ImmersiveVideoLayer` observe `queueFractionProvider` and `lyricsFractionProvider` in the draw/derived layer—hiding or pausing the cover/immersive video surface under full-screen lyrics or queue sheets while keeping the surface mounted (`keepAliveForLiveBackdrop`) when live backdrop or blur background is active on the expanded player.
+- **Consequences:**
+  - *Positive:* Lossless/HQ audio remains uninterrupted during video switches, hardware `MediaCodec` overlap is bounded by `YouTubeVideoSessions`, and video ambient/glass effects integrate cleanly with YDS player sheets.
+  - *Negative:* Concurrent audio + video decoding increases memory and decoder pressure during rapid track skipping, requiring strict session linger/eviction rules.
+
+---
+
+## ADR-016: Compose Multiplatform Desktop Target & vlcj Playback
 
 - **Status:** Accepted (2026-12-06)
 - **Context:** YumaPlayer is Android-only. A desktop companion is wanted for Music Together online-relay listen-along (host playlists from the PC, or listen along to a session from the PC). A web version is not viable: browser CORS blocks direct YouTube/Spotify stream resolution and no browser equivalent of the playback pipeline exists. The desktop must reuse the existing pure-JVM networking/protocol modules without forking them.
@@ -237,12 +253,12 @@ Each record captures the context, decision, rationale, and consequences of a key
 
 ---
 
-## ADR-016: Together Protocol Extracted into `:together` Module
+## ADR-017: Together Protocol Extracted into `:together` Module
 
 - **Status:** Accepted (2026-12-06)
 - **Context:** The Music Together implementation lives in `:app` (`together/` package, 15 files). Twelve of those files are pure Kotlin (Ktor + kotlinx-serialization + coroutines); only `MusicTogetherRepository`, `MusicTogetherUseCases`, and `MusicTogetherViewModel` touch Android APIs (Hilt, `Context`, `DataStore`, `MusicService`). A desktop client must reuse this protocol code verbatim — duplicating it would violate `YUMA_RULES.md` §1 (No Duplicate Implementations) and risk protocol drift between platforms.
 - **Decision:**
-  1. Extract the 12 pure files into a new pure-JVM module **`:together`**, keeping the package name `moe.rukamori.archivetune.together` so `:app` needs no import changes.
+  1. Extract the 12 pure files into a new pure-JVM module **`:together`**, keeping the protocol package `re.muwmix.yuma.together` so `:app` imports stay stable.
   2. Break the remaining Android seams: `TogetherOnlineEndpoint` reads/writes through a `TogetherOnlineConfigStore` interface (DataStore-backed implementation stays in `:app`; the build-time bearer token becomes an explicit parameter); `TogetherOnlineHost` receives an injected `onError` reporter instead of `utils.reportException`; Timber logging in `TogetherClient`/`TogetherOnlineHost` is replaced by an injected `TogetherLog` (`:app` wires `TimberTogetherLog`, preserving current diagnostics); and the two `SystemClock.elapsedRealtime()` reads become an injected `elapsedRealtimeMs: () -> Long` clock (JVM `System.nanoTime` default; `:app` passes `SystemClock` at its construction sites so Android behavior is unchanged).
   3. Strip `@Immutable` from wire models in `:together` — no Composable consumes them directly (`:app` ViewModels map to UiModels that keep their own `@Immutable`).
   4. Widen `TogetherPlaybackSync`, `TogetherGuestPlaybackPlanner`, `TogetherGuestOp`, and `TogetherOnlineHost.connectionFailureMessage` from `internal` to `public` (consumed cross-module from `:app` `playback/`).
@@ -253,7 +269,7 @@ Each record captures the context, decision, rationale, and consequences of a key
 
 ---
 
-## ADR-017: Spicetify Extension as Desktop Listen-Along Vehicle
+## ADR-018: Spicetify Extension as Desktop Listen-Along Vehicle
 
 - **Status:** Accepted (2026-12-07)
 - **Context:** Phase 3 of `DESKTOP_LISTEN_ALONG_PLAN.md` (vlcj guest playback in the `:desktop` Compose Multiplatform app) was in progress when `CROSS_PLATFORM_LISTEN_TOGETHER_THEORY.md` proposed driving the desktop side of Music Together from a Spicetify extension inside desktop Spotify instead of a standalone app. Per that doc's T0 plan, feasibility spikes were run before any pivot (2026-12-07) — all green:
@@ -264,7 +280,7 @@ Each record captures the context, decision, rationale, and consequences of a key
   1. The desktop listen-along vehicle becomes a **Spicetify extension** — plain JavaScript, esbuild-bundled, in-repo under `spicetify/` — speaking the existing relay protocol directly. Both roles: **guest** first (T1), then **host** (T2).
   2. **Track identity travels as honest metadata plus platform ids; the listener resolves natively.** PC-host→phone-guest reuses `SpotifyPlaybackResolver` unchanged (adapter only). Phone-host→PC-guest ports the scorer's gates (title/duration/version-conflict logic, a small pure subset of `SpotifySearchScorer`) to JS and searches Spotify through the client's own APIs. No Odesli or any other mapping service. The wire id form is host-specific (bare Spotify id from the extension, `spotify:<id>` from Android), so guest-side matching is canonical (`TogetherTrackIds`) and an Android guest maps Spotify wire ids onto its local placeholder form before playback.
   3. The extension never owns a music UI: as host it mirrors Spotify's own player state (Spotify's UI *is* the controls); as guest it applies incoming play/pause/seek to the Spotify player.
-  4. ADR-015's `:desktop` module is **shelved as a fallback/reference** — its Phase 3 vlcj guest code is archived on the `archive/desktop-vlcj` branch and the CMP-era plan in `DESKTOP_CMP_PLAN_ARCHIVE.md` — while ADR-015 and ADR-016 remain valid for the shared `:together` module, which stays the protocol specification.
+  4. ADR-016's `:desktop` module is **shelved as a fallback/reference** — its Phase 3 vlcj guest code is archived on the `archive/desktop-vlcj` branch and the CMP-era plan in `DESKTOP_CMP_PLAN_ARCHIVE.md` — while ADR-016 and ADR-017 remain valid for the shared `:together` module, which stays the protocol specification.
   5. Wire-format parity between the JS re-implementation and `:together` is enforced by JSON fixture conformance tests in both directions.
 - **Consequences:**
   - *Positive:* Zero standalone UI to build or maintain; Spotify's catalog, playback engine, auth, and controls come for free; the hardest resolution direction is already solved and tested in-repo; all three T0 risks retired with live evidence.
