@@ -68,6 +68,29 @@ test("queue spans history, current and upcoming with currentIndex after history"
   assert.equal(windowStartIndex, 0);
 });
 
+test("history is oldest-first so a host skip advances the current index", () => {
+  // Spicetify reports prevTracks most-recent-first (prev[0] is the back()
+  // target). The wire queue must be chronological or an Android guest sees
+  // its history reshuffle on every skip.
+  const snap = {
+    prev: [item(TRACK_B), item(TRACK_A)],
+    current: item(TRACK_C),
+    next: [item(TRACK_D)],
+  };
+  const { queue, currentIndex, windowStartIndex } = buildQueue(snap);
+  assert.deepEqual(queue.map((t) => t.id), [TRACK_A, TRACK_B, TRACK_C, TRACK_D]);
+  assert.equal(currentIndex, 2);
+  assert.equal(windowStartIndex, 0);
+
+  // After the host skips again, the previous current becomes the newest
+  // history entry — the guest's index moves forward by one, not backwards.
+  const skipped = { prev: [item(TRACK_C), item(TRACK_B), item(TRACK_A)], current: item(TRACK_D), next: [] };
+  const after = buildQueue(skipped);
+  assert.deepEqual(after.queue.map((t) => t.id), [TRACK_A, TRACK_B, TRACK_C, TRACK_D]);
+  assert.equal(after.currentIndex, 3);
+  assert.equal(queueSignature(skipped).split("|")[after.currentIndex], `uid-${TRACK_D}`);
+});
+
 test("queue is bounded to 15 behind and 15 ahead with absolute windowStartIndex", () => {
   const prev = Array.from({ length: 25 }, (_, i) => item(String(i).padStart(22, "a").slice(0, 22)));
   const next = Array.from({ length: 25 }, (_, i) => item(String(100 + i).padStart(22, "b").slice(0, 22)));
@@ -77,7 +100,9 @@ test("queue is bounded to 15 behind and 15 ahead with absolute windowStartIndex"
   assert.equal(windowStartIndex, 25 - QUEUE_WINDOW_BEHIND);
   assert.equal(currentIndex, QUEUE_WINDOW_BEHIND);
   assert.equal(queue[currentIndex].id, TRACK_B);
-  assert.equal(queue[0].id, prev[25 - QUEUE_WINDOW_BEHIND].uri.slice("spotify:track:".length));
+  // prev is most-recent-first, so the retained window is the newest 15
+  // history entries in chronological order: prev[14] … prev[0].
+  assert.equal(queue[0].id, prev[QUEUE_WINDOW_BEHIND - 1].uri.slice("spotify:track:".length));
 });
 
 test("track fields mirror TogetherTrack: seconds, single artist, https thumbnail, instanceId", () => {

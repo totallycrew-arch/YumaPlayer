@@ -1,7 +1,7 @@
 {
   "name": "yuma-together",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Music Together listen-along extension for desktop Spotify (ADR-017)",
   "type": "module",
   "scripts": {

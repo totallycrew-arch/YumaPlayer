@@ -104,7 +104,15 @@ function trackIdOf(item) {
  */
 function roomQueueOf(snapshot) {
   const list = [];
-  for (const item of snapshot?.prev ?? []) if (isTrackItem(item)) list.push(item);
+  // Spotify exposes played history most-recent-first: xpui reads
+  // previousItems.at(0) as the track a back() would return to. The wire
+  // queue mirrors Android's mediaItems — oldest history first, then the
+  // current track, then upcoming — so a host skip advances currentIndex
+  // instead of reshuffling the whole window. Reverse before filtering so
+  // non-track entries never shift the chronological order.
+  for (const item of [...(snapshot?.prev ?? [])].reverse()) {
+    if (isTrackItem(item)) list.push(item);
+  }
   if (!isTrackItem(snapshot?.current)) return { list: [], currentIndex: 0 };
   const currentIndex = list.length;
   list.push(snapshot.current);
