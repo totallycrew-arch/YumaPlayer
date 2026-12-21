@@ -254,6 +254,78 @@ test('client_leave removes a guest immediately and ends the room when host leave
   await guest2.close();
 });
 
+test('guest with the same client id as the host joins without disconnecting the host', async () => {
+  const created = await createSession();
+  const host = await openClient(created.wsUrl);
+  host.send(hello(created.sessionId, created.hostKey, 'shared-client', 'Host'));
+  const hostWelcome = await host.waitFor((m) => m.type === 'server_welcome');
+  assert.equal(hostWelcome.participantId, 'shared-client');
+
+  const guest = await openClient(created.wsUrl);
+  guest.send(hello(created.sessionId, created.guestKey, 'shared-client', 'Guest'));
+  const guestWelcome = await guest.waitFor((m) => m.type === 'server_welcome');
+  assert.notEqual(guestWelcome.participantId, hostWelcome.participantId);
+
+  const joined = await host.waitFor(
+    (m) => m.type === 'participant_joined' && m.participant.id === guestWelcome.participantId,
+  );
+  assert.equal(joined.participant.name, 'Guest');
+  assert.equal(joined.participant.isHost, false);
+  await wait(50);
+  assert.equal(host.ws.readyState, WebSocket.OPEN);
+  assert.equal(host.messages.some((m) => m.type === 'server_error'), false);
+
+  const state = {
+    sessionId: created.sessionId,
+    hostId: hostWelcome.participantId,
+    participants: [joined.participant],
+    revision: 7,
+    sentAtServerMs: 1000,
+  };
+  host.send({ type: 'room_state', state });
+  const relayed = await guest.waitFor((m) => m.type === 'room_state');
+  assert.equal(relayed.state.revision, 7);
+  assert.equal(relayed.state.hostId, hostWelcome.participantId);
+
+  // The guest keeps its namespaced id across reconnects.
+  await guest.close();
+  const guest2 = await openClient(created.wsUrl);
+  guest2.send(hello(created.sessionId, created.guestKey, 'shared-client', 'Guest'));
+  const guestWelcome2 = await guest2.waitFor((m) => m.type === 'server_welcome');
+  assert.equal(guestWelcome2.participantId, guestWelcome.participantId);
+
+  await host.close();
+  await guest2.close();
+});
+
+test('host joining after a guest with the same client id still gets a distinct id', async () => {
+  const created = await createSession();
+  const guest = await openClient(created.wsUrl);
+  guest.send(hello(created.sessionId, created.guestKey, 'shared-client', 'Guest'));
+  const guestWelcome = await guest.waitFor((m) => m.type === 'server_welcome');
+  assert.equal(guestWelcome.participantId, 'shared-client');
+
+  const host = await openClient(created.wsUrl);
+  host.send(hello(created.sessionId, created.hostKey, 'shared-client', 'Host'));
+  const hostWelcome = await host.waitFor((m) => m.type === 'server_welcome');
+  assert.notEqual(hostWelcome.participantId, guestWelcome.participantId);
+
+  const joined = await guest.waitFor(
+    (m) => m.type === 'participant_joined' && m.participant.id === hostWelcome.participantId,
+  );
+  assert.equal(joined.participant.isHost, true);
+  assert.equal(guest.messages.some((m) => m.type === 'server_error'), false);
+
+  const state = { sessionId: created.sessionId, hostId: hostWelcome.participantId, revision: 8 };
+  host.send({ type: 'room_state', state });
+  const relayed = await guest.waitFor((m) => m.type === 'room_state');
+  assert.equal(relayed.state.revision, 8);
+  assert.equal(relayed.state.hostId, hostWelcome.participantId);
+
+  await guest.close();
+  await host.close();
+});
+
 test('pending guests need host approval before joining', async () => {
   const created = await createSession({ requireHostApprovalToJoin: true });
   const host = await openClient(created.wsUrl);

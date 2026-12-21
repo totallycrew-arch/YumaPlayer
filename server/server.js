@@ -273,6 +273,32 @@ function sendToHost(session, obj) {
   if (session.hostWs) sendJson(session.hostWs, obj);
 }
 
+/**
+ * Picks the relay-scoped participant id. Client ids are only unique per
+ * installation/profile, so host and guest can legitimately share one (for
+ * example two builds cloned from the same app data). Keep the preferred id
+ * when free, otherwise namespace it by role so a guest hello can never
+ * overwrite or close the host's entry.
+ */
+function allocateParticipantId(session, preferredId, isHost) {
+  if (!session.participants.has(preferredId)) return preferredId;
+  const base = `${isHost ? 'host' : 'guest'}:${preferredId}`;
+  if (!session.participants.has(base)) return base;
+  let suffix = 2;
+  while (session.participants.has(`${base}:${suffix}`)) suffix += 1;
+  return `${base}:${suffix}`;
+}
+
+/** Existing entry for a reconnect of the same client id in the same role. */
+function findParticipantForClient(session, clientId, isHost) {
+  for (const participant of session.participants.values()) {
+    if (participant.clientId === clientId && Boolean(participant.isHost) === isHost) {
+      return participant;
+    }
+  }
+  return null;
+}
+
 // 3. WebSocket Relay
 wss.on('connection', (ws) => {
   let currentSession = null;
@@ -312,11 +338,10 @@ wss.on('connection', (ws) => {
         return ws.close();
       }
 
-      const participantId = msg.clientId || crypto.randomUUID();
+      const clientId = typeof msg.clientId === 'string' && msg.clientId ? msg.clientId : crypto.randomUUID();
       const displayName = msg.displayName || (isHost ? 'Host' : 'Guest');
 
       currentSession = session;
-      currentParticipantId = participantId;
 
       if (isHost) {
         const hadHost = Boolean(session.hostParticipantId);
@@ -334,7 +359,12 @@ wss.on('connection', (ws) => {
           }
         }
 
+        const previousHost = findParticipantForClient(session, clientId, true);
+        const participantId = previousHost
+          ? previousHost.id
+          : allocateParticipantId(session, clientId, true);
         const hostEntry = {
+          clientId,
           id: participantId,
           name: displayName,
           isHost: true,
@@ -343,10 +373,14 @@ wss.on('connection', (ws) => {
           ws,
           disconnectTimer: null,
         };
-        clearTimer(session.participants.get(participantId), 'disconnectTimer');
+        clearTimer(previousHost ?? session.participants.get(participantId), 'disconnectTimer');
+        for (const participant of session.participants.values()) {
+          participant.isHost = false;
+        }
         session.participants.set(participantId, hostEntry);
         session.hostWs = ws;
         session.hostParticipantId = participantId;
+        currentParticipantId = participantId;
         currentEntry = hostEntry;
 
         sendJson(ws, {
@@ -367,13 +401,18 @@ wss.on('connection', (ws) => {
         return;
       }
 
-      // Guest
-      const existing = session.participants.get(participantId);
+      // Guest: look up this client's guest entry only; a host entry with the
+      // same client id belongs to the host role and must not be reused here.
+      const existing = findParticipantForClient(session, clientId, false);
+      const participantId = existing
+        ? existing.id
+        : allocateParticipantId(session, clientId, false);
       const reconnecting = Boolean(existing && !existing.ws);
       clearTimer(existing, 'disconnectTimer');
 
       const isPending = existing ? existing.isPending : Boolean(session.settings.requireHostApprovalToJoin);
       const guestEntry = {
+        clientId,
         id: participantId,
         name: displayName,
         isHost: false,
@@ -382,7 +421,7 @@ wss.on('connection', (ws) => {
         ws,
         disconnectTimer: null,
       };
-      // If another live socket owns this participant id, retire it.
+      // If another live socket owns this guest identity, retire it.
       if (existing && existing.ws && existing.ws !== ws) {
         try {
           existing.ws.close();
@@ -391,6 +430,7 @@ wss.on('connection', (ws) => {
         }
       }
       session.participants.set(participantId, guestEntry);
+      currentParticipantId = participantId;
       currentEntry = guestEntry;
 
       sendJson(ws, {
