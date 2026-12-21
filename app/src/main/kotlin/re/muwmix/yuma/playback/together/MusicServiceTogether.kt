@@ -143,26 +143,44 @@ internal fun MusicService.startTogetherHost(
 
         togetherBroadcastJob =
             ioScope.launch(SilentHandler) {
+                var lastRevision = -1L
+                var lastSignature = ""
+                var lastBroadcastAtElapsedMs = 0L
                 while (togetherServer === server) {
                     if (togetherAuthorityParticipantId == null || togetherAuthorityParticipantId == togetherHostId) {
                         val state = buildTogetherRoomState(sessionId = sessionId, hostId = togetherHostId)
-                        server.broadcastRoomState(state)
-                        scope.launch(SilentHandler) {
-                            val hosting = togetherSessionState.value as? moe.rukamori.archivetune.together.TogetherSessionState.Hosting
-                            if (hosting?.sessionId == sessionId) {
-                                togetherSessionState.value =
-                                    hosting.copy(
-                                        settings = server.currentSettings(),
-                                        roomState =
-                                            state.copy(
-                                                participants = server.currentParticipants(),
-                                                settings = server.currentSettings(),
-                                            ),
-                                    )
+                        val settings = server.currentSettings()
+                        val participants = server.currentParticipants()
+                        val signature =
+                            settings.toString() +
+                                participants.joinToString("|") { "${it.id}:${it.name}:${it.isHost}:${it.isPending}:${it.isConnected}" }
+                        val nowElapsed = SystemClock.elapsedRealtime()
+                        val due =
+                            state.revision != lastRevision ||
+                                signature != lastSignature ||
+                                nowElapsed - lastBroadcastAtElapsedMs >= TogetherPlaybackSync.IdleBroadcastIntervalMs
+                        if (due) {
+                            server.broadcastRoomState(state)
+                            lastRevision = state.revision
+                            lastSignature = signature
+                            lastBroadcastAtElapsedMs = nowElapsed
+                            scope.launch(SilentHandler) {
+                                val hosting = togetherSessionState.value as? moe.rukamori.archivetune.together.TogetherSessionState.Hosting
+                                if (hosting?.sessionId == sessionId) {
+                                    togetherSessionState.value =
+                                        hosting.copy(
+                                            settings = settings,
+                                            roomState =
+                                                state.copy(
+                                                    participants = participants,
+                                                    settings = settings,
+                                                ),
+                                        )
+                                }
                             }
                         }
                     }
-                    kotlinx.coroutines.delay(TogetherPlaybackSync.BroadcastIntervalMs)
+                    kotlinx.coroutines.delay(TogetherPlaybackSync.HostPollIntervalMs)
                 }
             }
     }
@@ -375,36 +393,49 @@ internal fun MusicService.startTogetherOnlineHost(
 
         togetherBroadcastJob =
             ioScope.launch(SilentHandler) {
+                var lastRevision = -1L
+                var lastSignature = ""
+                var lastBroadcastAtElapsedMs = 0L
                 while (togetherOnlineHost === onlineHost) {
-                    val state =
-                        if (togetherAuthorityParticipantId == null || togetherAuthorityParticipantId == togetherHostId) {
+                    if (togetherAuthorityParticipantId == null || togetherAuthorityParticipantId == togetherHostId) {
+                        val state =
                             buildTogetherRoomState(
                                 sessionId = created.sessionId,
                                 hostId = togetherHostId,
                             )
-                        } else {
-                            null
-                        }
-                    if (state != null) {
-                        onlineHost.broadcastRoomState(state)
-                        scope.launch(SilentHandler) {
-                            val hosting =
-                                togetherSessionState.value as? moe.rukamori.archivetune.together.TogetherSessionState.HostingOnline
-                            if (hosting?.sessionId == created.sessionId) {
-                                val currentSettings = onlineHost.currentSettings()
-                                togetherSessionState.value =
-                                    hosting.copy(
-                                        settings = currentSettings,
-                                        roomState =
-                                            state.copy(
-                                                participants = onlineHost.currentParticipants(),
-                                                settings = currentSettings,
-                                            ),
-                                    )
+                        val currentSettings = onlineHost.currentSettings()
+                        val participants = onlineHost.currentParticipants()
+                        val signature =
+                            currentSettings.toString() +
+                                participants.joinToString("|") { "${it.id}:${it.name}:${it.isHost}:${it.isPending}:${it.isConnected}" }
+                        val nowElapsed = SystemClock.elapsedRealtime()
+                        val due =
+                            state.revision != lastRevision ||
+                                signature != lastSignature ||
+                                nowElapsed - lastBroadcastAtElapsedMs >= TogetherPlaybackSync.IdleBroadcastIntervalMs
+                        if (due) {
+                            onlineHost.broadcastRoomState(state)
+                            lastRevision = state.revision
+                            lastSignature = signature
+                            lastBroadcastAtElapsedMs = nowElapsed
+                            scope.launch(SilentHandler) {
+                                val hosting =
+                                    togetherSessionState.value as? moe.rukamori.archivetune.together.TogetherSessionState.HostingOnline
+                                if (hosting?.sessionId == created.sessionId) {
+                                    togetherSessionState.value =
+                                        hosting.copy(
+                                            settings = currentSettings,
+                                            roomState =
+                                                state.copy(
+                                                    participants = participants,
+                                                    settings = currentSettings,
+                                                ),
+                                        )
+                                }
                             }
                         }
                     }
-                    kotlinx.coroutines.delay(TogetherPlaybackSync.BroadcastIntervalMs)
+                    kotlinx.coroutines.delay(TogetherPlaybackSync.HostPollIntervalMs)
                 }
             }
     }
@@ -451,12 +482,27 @@ internal fun MusicService.joinTogether(
                 .TogetherClock()
         togetherSelfParticipantId = null
         togetherLastAppliedQueueHash = null
+        resetTogetherGuestSyncTracking()
 
-        togetherClientEventsJob?.cancel()
         val collectorDeathHandler =
             kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
                 timber.log.Timber.tag("TogetherDebug").w(t, "client events collector died")
             }
+        togetherRoomStateJob?.cancel()
+        togetherRoomStateJob =
+            ioScope.launch(collectorDeathHandler) {
+                client.roomState.collect { state ->
+                    if (state == null) return@collect
+                    try {
+                        applyRemoteRoomState(state)
+                    } catch (t: kotlinx.coroutines.CancellationException) {
+                        throw t
+                    } catch (t: Throwable) {
+                        Timber.tag("TogetherDebug").w(t, "applyRemoteRoomState failed")
+                    }
+                }
+            }
+        togetherClientEventsJob?.cancel()
         togetherClientEventsJob =
             ioScope.launch(collectorDeathHandler) {
                 client.events.collect { event ->
@@ -503,8 +549,19 @@ internal fun MusicService.joinTogether(
                             startTogetherHeartbeat(joinInfo.sessionId, client)
                         }
 
-                        is moe.rukamori.archivetune.together.TogetherClientEvent.RoomState -> {
-                            applyRemoteRoomState(event.state)
+                        is moe.rukamori.archivetune.together.TogetherClientEvent.HostOffline -> {
+                            togetherHostOffline = true
+                            val seconds = ((event.graceMs + 999L) / 1000L).coerceAtLeast(1L)
+                            showTogetherNotice(getString(R.string.together_host_offline_grace, seconds), key = "HOST_OFFLINE_GRACE")
+                        }
+
+                        is moe.rukamori.archivetune.together.TogetherClientEvent.HostOnline -> {
+                            togetherHostOffline = false
+                            showTogetherNotice(getString(R.string.together_host_reconnected), key = "HOST_ONLINE")
+                        }
+
+                        is moe.rukamori.archivetune.together.TogetherClientEvent.Reconnecting -> {
+                            Timber.tag("TogetherDebug").d("client reconnecting attempt=${event.attempt}")
                         }
 
                         is moe.rukamori.archivetune.together.TogetherClientEvent.HostTransferred -> {
@@ -715,12 +772,27 @@ internal fun MusicService.joinTogetherOnline(
                 .TogetherClock()
         togetherSelfParticipantId = null
         togetherLastAppliedQueueHash = null
+        resetTogetherGuestSyncTracking()
 
-        togetherClientEventsJob?.cancel()
         val collectorDeathHandler =
             kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
                 timber.log.Timber.tag("TogetherDebug").w(t, "client events collector died")
             }
+        togetherRoomStateJob?.cancel()
+        togetherRoomStateJob =
+            ioScope.launch(collectorDeathHandler) {
+                client.roomState.collect { state ->
+                    if (state == null) return@collect
+                    try {
+                        applyRemoteRoomState(state)
+                    } catch (t: kotlinx.coroutines.CancellationException) {
+                        throw t
+                    } catch (t: Throwable) {
+                        Timber.tag("TogetherDebug").w(t, "applyRemoteRoomState failed")
+                    }
+                }
+            }
+        togetherClientEventsJob?.cancel()
         togetherClientEventsJob =
             ioScope.launch(collectorDeathHandler) {
                 client.events.collect { event ->
@@ -769,15 +841,19 @@ internal fun MusicService.joinTogetherOnline(
                             startTogetherHeartbeat(resolved.sessionId, client)
                         }
 
-                        is moe.rukamori.archivetune.together.TogetherClientEvent.RoomState -> {
-                            try {
-                                applyRemoteRoomState(event.state)
-                            } catch (t: kotlinx.coroutines.CancellationException) {
-                                throw t
-                            } catch (t: Throwable) {
-                                // Never let a single event kill the collector silently.
-                                Timber.tag("TogetherDebug").w(t, "applyRemoteRoomState failed")
-                            }
+                        is moe.rukamori.archivetune.together.TogetherClientEvent.HostOffline -> {
+                            togetherHostOffline = true
+                            val seconds = ((event.graceMs + 999L) / 1000L).coerceAtLeast(1L)
+                            showTogetherNotice(getString(R.string.together_host_offline_grace, seconds), key = "HOST_OFFLINE_GRACE")
+                        }
+
+                        is moe.rukamori.archivetune.together.TogetherClientEvent.HostOnline -> {
+                            togetherHostOffline = false
+                            showTogetherNotice(getString(R.string.together_host_reconnected), key = "HOST_ONLINE")
+                        }
+
+                        is moe.rukamori.archivetune.together.TogetherClientEvent.Reconnecting -> {
+                            Timber.tag("TogetherDebug").d("client reconnecting attempt=${event.attempt}")
                         }
 
                         is moe.rukamori.archivetune.together.TogetherClientEvent.HostTransferred -> {
@@ -1228,10 +1304,20 @@ internal fun MusicService.startTogetherAuthorityBroadcast(
     togetherBroadcastJob?.cancel()
     togetherBroadcastJob =
         ioScope.launch(SilentHandler) {
+            var lastRevision = -1L
+            var lastBroadcastAtElapsedMs = 0L
             while (togetherClient === client && togetherAuthorityParticipantId == participantId) {
                 val state = buildTogetherRoomState(sessionId = sessionId, hostId = participantId)
-                client.sendRoomState(state)
-                kotlinx.coroutines.delay(TogetherPlaybackSync.BroadcastIntervalMs)
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val due =
+                    state.revision != lastRevision ||
+                        nowElapsed - lastBroadcastAtElapsedMs >= TogetherPlaybackSync.IdleBroadcastIntervalMs
+                if (due) {
+                    client.sendRoomState(state)
+                    lastRevision = state.revision
+                    lastBroadcastAtElapsedMs = nowElapsed
+                }
+                kotlinx.coroutines.delay(TogetherPlaybackSync.HostPollIntervalMs)
             }
         }
 }
@@ -1252,6 +1338,15 @@ internal fun MusicService.startTogetherHeartbeat(
         }
 }
 
+internal fun MusicService.resetTogetherGuestSyncTracking() {
+    togetherLastRevision = -1L
+    togetherLastHostId = ""
+    togetherLastSentAtServerMs = 0L
+    togetherHostOffline = false
+    togetherLocalQueueBaseIndex = -1
+    togetherLocalQueueKeys = emptyList()
+}
+
 internal suspend fun MusicService.stopTogetherInternal() {
     togetherBroadcastJob?.cancel()
     togetherBroadcastJob = null
@@ -1262,10 +1357,14 @@ internal suspend fun MusicService.stopTogetherInternal() {
     togetherClientEventsJob?.cancel()
     togetherClientEventsJob = null
 
+    togetherRoomStateJob?.cancel()
+    togetherRoomStateJob = null
+
     togetherHeartbeatJob?.cancel()
     togetherHeartbeatJob = null
 
     togetherClock = null
+    togetherHostRevisionTracker = null
     togetherSelfParticipantId = null
     togetherAuthorityParticipantId = null
     togetherParticipantNames.clear()
@@ -1279,15 +1378,16 @@ internal suspend fun MusicService.stopTogetherInternal() {
     togetherLastSentControlAtElapsedMs = 0L
     togetherLastSentControlAction = null
     togetherPendingGuestControl = null
+    resetTogetherGuestSyncTracking()
 
     try {
-        togetherClient?.disconnect()
+        togetherClient?.leave()
     } catch (_: Exception) {
     }
     togetherClient = null
 
     try {
-        togetherOnlineHost?.disconnect()
+        togetherOnlineHost?.leave()
     } catch (_: Exception) {
     }
     togetherOnlineHost = null

@@ -235,8 +235,11 @@ class TogetherServer(
                         queue = emptyList(),
                         queueHash = "",
                         currentIndex = 0,
+                        windowStartIndex = 0,
                         isPlaying = false,
                         positionMs = 0L,
+                        revision = 0L,
+                        sentAtServerMs = 0L,
                     )
                 } else {
                     baseState
@@ -305,7 +308,12 @@ class TogetherServer(
             send(
                 TogetherJson.json.encodeToString(
                     TogetherMessage.serializer(),
-                    ServerError(sessionId = hello.sessionId, message = "Unsupported protocol version"),
+                    ServerError(
+                        sessionId = hello.sessionId,
+                        message = "Unsupported protocol version $TogetherProtocolVersion" +
+                            " (client sent ${hello.protocolVersion}); update the app.",
+                        code = "PROTOCOL_MISMATCH",
+                    ),
                 ),
             )
             close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "Unsupported protocol"))

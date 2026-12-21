@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -30,14 +31,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface TogetherClientEvent {
     data class Welcome(
         val welcome: ServerWelcome,
-    ) : TogetherClientEvent
-
-    data class RoomState(
-        val state: TogetherRoomState,
     ) : TogetherClientEvent
 
     data class JoinDecision(
@@ -71,6 +69,19 @@ sealed interface TogetherClientEvent {
         val receivedAtElapsedRealtimeMs: Long,
     ) : TogetherClientEvent
 
+    data class HostOffline(
+        val graceMs: Long,
+    ) : TogetherClientEvent
+
+    data object HostOnline : TogetherClientEvent
+
+    /** Socket dropped; the client is reconnecting inside its 150 s grace window. */
+    data class Reconnecting(
+        val attempt: Int,
+        val graceDeadlineElapsedMs: Long,
+    ) : TogetherClientEvent
+
+    /** Terminal: reconnect grace expired or the client gave up. */
     data object Disconnected : TogetherClientEvent
 }
 
@@ -137,8 +148,19 @@ class TogetherClient(
     private val _events = MutableSharedFlow<TogetherClientEvent>(extraBufferCapacity = 64)
     val events = _events.asSharedFlow()
 
+    /**
+     * Latest received room state, conflated by design: a slow guest loop only
+     * ever observes the newest snapshot instead of replaying a backlog of
+     * stale frames when the host link recovers.
+     */
+    private val _roomState = MutableStateFlow<TogetherRoomState?>(null)
+    val roomState = _roomState.asStateFlow()
+
     private var session: WebSocketSession? = null
-    private var loopJob: Job? = null
+    private var sessionJob: Job? = null
+    private val generation = AtomicLong(0L)
+    @Volatile
+    private var activeSessionId: String? = null
     private var selfParticipantId: String? = null
     private val clientId = clientId.trim().ifBlank { UUID.randomUUID().toString() }.take(64)
     private val normalizedBearerToken: String? = bearerToken?.trim()?.takeIf { it.isNotBlank() }
@@ -147,50 +169,23 @@ class TogetherClient(
         joinInfo: TogetherJoinInfo,
         displayName: String,
     ) {
-        scope.launch {
-            disconnect()
-            _state.value = TogetherClientState.Connecting(joinInfo)
-
-            val wsUrl = joinInfo.toWebSocketUrl()
-            val urls = listOfNotNull(wsUrl, alternateWebSocketSchemeOrNull(wsUrl)).distinct()
-
-            val token = normalizedBearerToken
-
-            var lastError: Throwable? = null
-            for (candidate in urls) {
-                try {
-                    getOrCreateClient().webSocket(
-                        urlString = candidate,
-                        request = {
-                            if (token != null) header("Authorization", "Bearer $token")
-                        },
-                    ) {
-                        session = this
-                        val hello =
-                            ClientHello(
-                                protocolVersion = TogetherProtocolVersion,
-                                sessionId = joinInfo.sessionId,
-                                sessionKey = joinInfo.sessionKey,
-                                clientId = clientId,
-                                displayName = displayName.trim(),
-                            )
-                        send(TogetherJson.json.encodeToString(TogetherMessage.serializer(), hello))
-                        _state.value = TogetherClientState.Connected(joinInfo)
-                        runLoop(this, joinInfo.sessionId)
-                    }
-                    return@launch
-                } catch (t: CancellationException) {
-                    // Intentional cancel (teardown/rejoin) is not a connection failure.
-                    throw t
-                } catch (t: Throwable) {
-                    lastError = t
-                }
-            }
-
-            log.w("TogetherDebug", "client connect failed for all candidates", lastError)
-            _events.tryEmit(TogetherClientEvent.Error(connectionFailureMessage(lastError), lastError))
-            _state.value = TogetherClientState.Idle
-        }
+        val wsUrl = joinInfo.toWebSocketUrl()
+        val urls = listOfNotNull(wsUrl, alternateWebSocketSchemeOrNull(wsUrl)).distinct()
+        val hello =
+            ClientHello(
+                protocolVersion = TogetherProtocolVersion,
+                sessionId = joinInfo.sessionId,
+                sessionKey = joinInfo.sessionKey,
+                clientId = clientId,
+                displayName = displayName.trim(),
+            )
+        startSession(
+            urls = urls,
+            sessionId = joinInfo.sessionId,
+            hello = hello,
+            connectingState = { TogetherClientState.Connecting(joinInfo) },
+            connectedState = { TogetherClientState.Connected(joinInfo) },
+        )
     }
 
     fun connect(
@@ -199,49 +194,125 @@ class TogetherClient(
         sessionKey: String,
         displayName: String,
     ) {
-        scope.launch {
-            disconnect()
-            _state.value = TogetherClientState.ConnectingRemote(wsUrl = wsUrl, sessionId = sessionId)
+        val trimmed = wsUrl.trim()
+        val urls = listOfNotNull(trimmed, alternateWebSocketSchemeOrNull(trimmed)).distinct()
+        val hello =
+            ClientHello(
+                protocolVersion = TogetherProtocolVersion,
+                sessionId = sessionId,
+                sessionKey = sessionKey,
+                clientId = clientId,
+                displayName = displayName.trim().ifBlank { "Guest" },
+            )
+        startSession(
+            urls = urls,
+            sessionId = sessionId,
+            hello = hello,
+            connectingState = { TogetherClientState.ConnectingRemote(wsUrl = wsUrl, sessionId = sessionId) },
+            connectedState = { url -> TogetherClientState.ConnectedRemote(wsUrl = url, sessionId = sessionId) },
+        )
+    }
 
-            val urls = listOfNotNull(wsUrl.trim(), alternateWebSocketSchemeOrNull(wsUrl.trim())).distinct()
-
-            val token = normalizedBearerToken
-
-            var lastError: Throwable? = null
-            for (candidate in urls) {
-                try {
-                    getOrCreateClient().webSocket(
-                        urlString = candidate,
-                        request = {
-                            if (token != null) header("Authorization", "Bearer $token")
-                        },
-                    ) {
-                        session = this
-                        val hello =
-                            ClientHello(
-                                protocolVersion = TogetherProtocolVersion,
-                                sessionId = sessionId,
-                                sessionKey = sessionKey,
-                                clientId = clientId,
-                                displayName = displayName.trim().ifBlank { "Guest" },
-                            )
-                        send(TogetherJson.json.encodeToString(TogetherMessage.serializer(), hello))
-                        _state.value = TogetherClientState.ConnectedRemote(wsUrl = candidate, sessionId = sessionId)
-                        runLoop(this, sessionId)
+    private fun startSession(
+        urls: List<String>,
+        sessionId: String,
+        hello: ClientHello,
+        connectingState: () -> TogetherClientState,
+        connectedState: (String) -> TogetherClientState,
+    ) {
+        val gen = generation.incrementAndGet()
+        activeSessionId = sessionId
+        selfParticipantId = null
+        _roomState.value = null
+        sessionJob?.cancel()
+        _state.value = connectingState()
+        val helloText = TogetherJson.json.encodeToString(TogetherMessage.serializer(), hello)
+        sessionJob =
+            scope.launch {
+                var everConnected = false
+                var graceDeadlineMs = 0L
+                var retryDelayMs = InitialReconnectDelayMs
+                var attempt = 0
+                var lastError: Throwable? = null
+                while (generation.get() == gen) {
+                    var connected = false
+                    var terminal = false
+                    var connectedAtMs = 0L
+                    var candidateIndex = 0
+                    val candidates =
+                        urls.ifEmpty {
+                            listOf("")
+                        }
+                    while (candidateIndex < candidates.size && generation.get() == gen) {
+                        val candidate = candidates[candidateIndex++]
+                        var socketError: Throwable? = null
+                        try {
+                            getOrCreateClient().webSocket(
+                                urlString = candidate,
+                                request = {
+                                    normalizedBearerToken?.let { header("Authorization", "Bearer $it") }
+                                },
+                            ) {
+                                if (generation.get() != gen) return@webSocket
+                                session = this
+                                selfParticipantId = null
+                                connected = true
+                                connectedAtMs = elapsedRealtimeMs()
+                                _state.value = connectedState(candidate)
+                                send(helloText)
+                                terminal = runLoop(this, sessionId, gen)
+                            }
+                        } catch (t: CancellationException) {
+                            throw t
+                        } catch (t: Throwable) {
+                            socketError = t
+                            lastError = t
+                        }
+                        closeSessionSocket()
+                        if (connected) break
+                        if (socketError != null) {
+                            log.w("TogetherDebug", "client connect attempt failed for $candidate", socketError)
+                        }
                     }
-                    return@launch
-                } catch (t: CancellationException) {
-                    // Intentional cancel (teardown/rejoin) is not a connection failure.
-                    throw t
-                } catch (t: Throwable) {
-                    lastError = t
+                    if (generation.get() != gen) return@launch
+                    if (terminal) break
+
+                    val now = elapsedRealtimeMs()
+                    if (connected) {
+                        everConnected = true
+                        attempt = 0
+                        retryDelayMs = InitialReconnectDelayMs
+                        val ranMs = now - connectedAtMs
+                        // Refresh the grace window only after an established
+                        // session, so a relay that accepts then closes cannot
+                        // keep a guest retrying forever.
+                        if (graceDeadlineMs == 0L || ranMs >= MinEstablishedSessionMs) {
+                            graceDeadlineMs = now + TogetherPlaybackSync.ReconnectGraceMs
+                        }
+                    } else if (!everConnected && graceDeadlineMs == 0L) {
+                        log.w("TogetherDebug", "client connect failed for all candidates", lastError)
+                        _events.tryEmit(TogetherClientEvent.Error(connectionFailureMessage(lastError), lastError))
+                        break
+                    }
+                    if (graceDeadlineMs == 0L) {
+                        graceDeadlineMs = now + TogetherPlaybackSync.ReconnectGraceMs
+                    }
+                    val remaining = graceDeadlineMs - elapsedRealtimeMs()
+                    if (remaining <= 0L) {
+                        log.w("TogetherDebug", "client reconnect grace expired")
+                        _events.tryEmit(TogetherClientEvent.Disconnected)
+                        break
+                    }
+                    _events.tryEmit(TogetherClientEvent.Reconnecting(attempt = ++attempt, graceDeadlineElapsedMs = graceDeadlineMs))
+                    delay(retryDelayMs.coerceAtMost(remaining.coerceAtLeast(1L)))
+                    retryDelayMs = (retryDelayMs * 2L).coerceAtMost(MaxReconnectDelayMs)
+                }
+                if (generation.get() == gen) {
+                    closeSessionSocket()
+                    selfParticipantId = null
+                    _state.value = TogetherClientState.Idle
                 }
             }
-
-            log.w("TogetherDebug", "client connect failed for all candidates", lastError)
-            _events.tryEmit(TogetherClientEvent.Error(connectionFailureMessage(lastError), lastError))
-            _state.value = TogetherClientState.Idle
-        }
     }
 
     private fun alternateWebSocketSchemeOrNull(url: String): String? {
@@ -293,13 +364,37 @@ class TogetherClient(
         return if (detail == null) "Connection failed" else "Connection failed: $detail"
     }
 
-    suspend fun disconnect() {
-        loopJob?.cancel()
-        loopJob?.cancelAndJoin()
-        loopJob = null
-        runCatching { session?.close(CloseReason(CloseReason.Codes.NORMAL, "Disconnect")) }
+    private suspend fun closeSessionSocket() {
+        val current = session
         session = null
+        runCatching { current?.close(CloseReason(CloseReason.Codes.NORMAL, "Disconnect")) }
+    }
+
+    /** Sends client_leave (best effort) and tears the connection down. */
+    suspend fun leave() {
+        val sessionId = activeSessionId
+        val participantId = selfParticipantId
+        val socket = session
+        if (sessionId != null && participantId != null && socket != null) {
+            runCatching {
+                socket.send(
+                    TogetherJson.json.encodeToString(
+                        TogetherMessage.serializer(),
+                        ClientLeave(sessionId = sessionId, participantId = participantId),
+                    ),
+                )
+            }
+        }
+        disconnect()
+    }
+
+    suspend fun disconnect() {
+        generation.incrementAndGet()
+        sessionJob?.cancelAndJoin()
+        sessionJob = null
+        closeSessionSocket()
         selfParticipantId = null
+        _roomState.value = null
         _state.value = TogetherClientState.Idle
     }
 
@@ -392,124 +487,145 @@ class TogetherClient(
     }
 
     private suspend fun runLoop(
-        session: WebSocketSession,
+        socket: WebSocketSession,
         sessionId: String,
-    ) {
-        loopJob =
-            scope.launch {
-                try {
-                    while (true) {
-                        val frame =
-                            try {
-                                session.incoming.receive()
-                            } catch (_: ClosedReceiveChannelException) {
-                                break
-                            }
+        gen: Long,
+    ): Boolean {
+        var terminal = false
+        try {
+            while (generation.get() == gen) {
+                val frame =
+                    try {
+                        socket.incoming.receive()
+                    } catch (_: ClosedReceiveChannelException) {
+                        break
+                    }
 
-                        val text = (frame as? Frame.Text)?.readText() ?: continue
-                        val message =
-                            runCatching { TogetherJson.json.decodeFromString(TogetherMessage.serializer(), text) }
-                                .getOrElse {
-                                    _events.tryEmit(TogetherClientEvent.Error("Failed to decode message", it))
-                                    continue
-                                }
+                val text = (frame as? Frame.Text)?.readText() ?: continue
+                val message =
+                    runCatching { TogetherJson.json.decodeFromString(TogetherMessage.serializer(), text) }
+                        .getOrElse {
+                            _events.tryEmit(TogetherClientEvent.Error("Failed to decode message", it))
+                            continue
+                        }
 
-                        when (message) {
-                            is ServerWelcome -> {
-                                if (message.sessionId == sessionId) {
-                                    selfParticipantId = message.participantId
-                                    _events.tryEmit(TogetherClientEvent.Welcome(message))
-                                }
-                            }
-
-                            is RoomStateMessage -> {
-                                if (message.state.sessionId == sessionId) {
-                                    _events.tryEmit(TogetherClientEvent.RoomState(message.state))
-                                } else {
-                                    log.d("TogetherDebug", "client recv room_state DROPPED: ${message.state.sessionId} != $sessionId")
-                                }
-                            }
-
-                            is moe.rukamori.archivetune.together.JoinDecision -> {
-                                if (message.sessionId == sessionId && message.participantId == selfParticipantId) {
-                                    _events.tryEmit(TogetherClientEvent.JoinDecision(message))
-                                }
-                            }
-
-                            is moe.rukamori.archivetune.together.HostTransferred -> {
-                                if (message.sessionId == sessionId) {
-                                    _events.tryEmit(TogetherClientEvent.HostTransferred(message))
-                                }
-                            }
-
-                            is KickParticipant -> {
-                                if (message.sessionId == sessionId && message.participantId == selfParticipantId) {
-                                    val detail =
-                                        message.reason
-                                            ?.trim()
-                                            .orEmpty()
-                                            .ifBlank { "Kicked" }
-                                    _events.tryEmit(TogetherClientEvent.Error(detail, null))
-                                    break
-                                }
-                            }
-
-                            is BanParticipant -> {
-                                if (message.sessionId == sessionId && message.participantId == selfParticipantId) {
-                                    val detail =
-                                        message.reason
-                                            ?.trim()
-                                            .orEmpty()
-                                            .ifBlank { "Banned" }
-                                    _events.tryEmit(TogetherClientEvent.Error(detail, null))
-                                    break
-                                }
-                            }
-
-                            is HeartbeatPong -> {
-                                if (message.sessionId == sessionId) {
-                                    _events.tryEmit(
-                                        TogetherClientEvent.HeartbeatPong(
-                                            pong = message,
-                                            receivedAtElapsedRealtimeMs = elapsedRealtimeMs(),
-                                        ),
-                                    )
-                                }
-                            }
-
-                            is ControlRequest -> {
-                                if (message.sessionId == sessionId) {
-                                    _events.tryEmit(TogetherClientEvent.ControlRequested(message))
-                                }
-                            }
-
-                            is AddTrackRequest -> {
-                                if (message.sessionId == sessionId) {
-                                    _events.tryEmit(TogetherClientEvent.AddTrackRequested(message))
-                                }
-                            }
-
-                            is ServerError -> {
-                                _events.tryEmit(TogetherClientEvent.ServerIssue(message = message.message, code = message.code))
-                            }
-
-                            else -> {
-                                Unit
-                            }
+                when (message) {
+                    is ServerWelcome -> {
+                        if (message.sessionId == sessionId) {
+                            selfParticipantId = message.participantId
+                            _events.tryEmit(TogetherClientEvent.Welcome(message))
                         }
                     }
-                } catch (t: CancellationException) {
-                    log.d("TogetherDebug", "client runLoop cancelled (intentional teardown)")
-                    throw t
-                } catch (t: Throwable) {
-                    log.w("TogetherDebug", "client connection loop failed", t)
-                    _events.tryEmit(TogetherClientEvent.Error("Connection loop failed", t))
-                } finally {
-                    log.d("TogetherDebug", "client runLoop ended")
-                    _events.tryEmit(TogetherClientEvent.Disconnected)
-                    _state.value = TogetherClientState.Idle
+
+                    is RoomStateMessage -> {
+                        if (message.state.sessionId == sessionId) {
+                            _roomState.value = message.state
+                        } else {
+                            log.d("TogetherDebug", "client recv room_state DROPPED: ${message.state.sessionId} != $sessionId")
+                        }
+                    }
+
+                    is moe.rukamori.archivetune.together.JoinDecision -> {
+                        if (message.sessionId == sessionId && message.participantId == selfParticipantId) {
+                            _events.tryEmit(TogetherClientEvent.JoinDecision(message))
+                        }
+                    }
+
+                    is moe.rukamori.archivetune.together.HostTransferred -> {
+                        if (message.sessionId == sessionId) {
+                            _events.tryEmit(TogetherClientEvent.HostTransferred(message))
+                        }
+                    }
+
+                    is KickParticipant -> {
+                        if (message.sessionId == sessionId && message.participantId == selfParticipantId) {
+                            val detail =
+                                message.reason
+                                    ?.trim()
+                                    .orEmpty()
+                                    .ifBlank { "Kicked" }
+                            _events.tryEmit(TogetherClientEvent.Error(detail, null))
+                            terminal = true
+                            break
+                        }
+                    }
+
+                    is BanParticipant -> {
+                        if (message.sessionId == sessionId && message.participantId == selfParticipantId) {
+                            val detail =
+                                message.reason
+                                    ?.trim()
+                                    .orEmpty()
+                                    .ifBlank { "Banned" }
+                            _events.tryEmit(TogetherClientEvent.Error(detail, null))
+                            terminal = true
+                            break
+                        }
+                    }
+
+                    is HeartbeatPong -> {
+                        if (message.sessionId == sessionId) {
+                            _events.tryEmit(
+                                TogetherClientEvent.HeartbeatPong(
+                                    pong = message,
+                                    receivedAtElapsedRealtimeMs = elapsedRealtimeMs(),
+                                ),
+                            )
+                        }
+                    }
+
+                    is HostOffline -> {
+                        if (message.sessionId == sessionId) {
+                            _events.tryEmit(TogetherClientEvent.HostOffline(message.graceMs))
+                        }
+                    }
+
+                    is HostOnline -> {
+                        if (message.sessionId == sessionId) {
+                            _events.tryEmit(TogetherClientEvent.HostOnline)
+                        }
+                    }
+
+                    is ControlRequest -> {
+                        if (message.sessionId == sessionId) {
+                            _events.tryEmit(TogetherClientEvent.ControlRequested(message))
+                        }
+                    }
+
+                    is AddTrackRequest -> {
+                        if (message.sessionId == sessionId) {
+                            _events.tryEmit(TogetherClientEvent.AddTrackRequested(message))
+                        }
+                    }
+
+                    is ServerError -> {
+                        _events.tryEmit(TogetherClientEvent.ServerIssue(message = message.message, code = message.code))
+                        if (message.code !in SoftServerErrorCodes) {
+                            terminal = true
+                            break
+                        }
+                    }
+
+                    else -> {
+                        Unit
+                    }
                 }
             }
-        loopJob?.join()
+        } catch (t: CancellationException) {
+            log.d("TogetherDebug", "client runLoop cancelled (intentional teardown)")
+            throw t
+        } catch (t: Throwable) {
+            log.w("TogetherDebug", "client connection loop failed", t)
+        } finally {
+            log.d("TogetherDebug", "client runLoop ended")
+        }
+        return terminal
+    }
+
+    private companion object {
+        const val InitialReconnectDelayMs = 1_000L
+        const val MaxReconnectDelayMs = 10_000L
+        const val MinEstablishedSessionMs = 5_000L
+        val SoftServerErrorCodes = setOf("GUEST_CONTROL_DISABLED", "GUEST_ADD_DISABLED", "HOST_OFFLINE")
     }
 }

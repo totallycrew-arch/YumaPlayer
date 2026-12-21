@@ -263,6 +263,8 @@
     <string name="together_pending_approval">Pending approval</string>
     <string name="together_waiting_approval">Waiting Approval</string>
     <string name="together_host_left_session">Host Leaved Sessions</string>
+    <string name="together_host_offline_grace">Host connection lost — continuing playback for up to %1$d s</string>
+    <string name="together_host_reconnected">Host reconnected</string>
     <string name="together_kick">Kick</string>
     <string name="together_ban">Ban</string>
     <string name="together_transfer_host">Transfer host</string>

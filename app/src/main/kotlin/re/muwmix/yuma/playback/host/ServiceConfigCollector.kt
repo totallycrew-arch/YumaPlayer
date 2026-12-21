@@ -52,6 +52,7 @@ import re.muwmix.yuma.playback.resolvers.formatForSource
 import moe.rukamori.archivetune.together.ControlAction
 import moe.rukamori.archivetune.together.TogetherClient
 import moe.rukamori.archivetune.together.TogetherClock
+import moe.rukamori.archivetune.together.TogetherHostRevisionTracker
 import moe.rukamori.archivetune.together.TogetherOnlineHost
 import moe.rukamori.archivetune.together.TogetherRole
 import moe.rukamori.archivetune.together.TogetherServer
@@ -193,8 +194,10 @@ internal class ServiceConfigCollector(
     var togetherBroadcastJob: Job? = null
     var togetherOnlineConnectJob: Job? = null
     var togetherClientEventsJob: Job? = null
+    var togetherRoomStateJob: Job? = null
     var togetherHeartbeatJob: Job? = null
     var togetherClock: TogetherClock? = null
+    var togetherHostRevisionTracker: TogetherHostRevisionTracker? = null
     var togetherSelfParticipantId: String? = null
     var togetherAuthorityParticipantId: String? = null
     var togetherLastAppliedQueueHash: String? = null
@@ -220,6 +223,26 @@ internal class ServiceConfigCollector(
 
     @Volatile
     var togetherLastSentControlAction: ControlAction? = null
+
+    // Protocol v2 guest ordering state (revision/host/server timestamp).
+    @Volatile
+    var togetherLastRevision: Long = -1L
+
+    @Volatile
+    var togetherLastHostId: String = ""
+
+    @Volatile
+    var togetherLastSentAtServerMs: Long = 0L
+
+    @Volatile
+    var togetherHostOffline: Boolean = false
+
+    // Local queue tracking for sliding-window merges (absolute index of local item 0 + entry keys).
+    @Volatile
+    var togetherLocalQueueBaseIndex: Int = -1
+
+    @Volatile
+    var togetherLocalQueueKeys: List<String> = emptyList()
 
     val togetherHostId: String = "host"
 

@@ -18,6 +18,9 @@ function harness() {
     onAddTrackRequest: record("addTrackRequest"),
     onParticipantJoined: record("participantJoined"),
     onParticipantLeft: record("participantLeft"),
+    onHostOffline: record("hostOffline"),
+    onHostOnline: record("hostOnline"),
+    onHeartbeatPong: record("heartbeatPong"),
   });
   client.sessionId = SESSION;
   client.myParticipantId = "p-host";
@@ -84,6 +87,41 @@ test("room_state still reaches the guest apply loop", () => {
 
   client.dispatch(JSON.stringify({ type: "room_state", state: { sessionId: "sess-OTHER", currentIndex: 9 } }));
   assert.equal(named("roomState").length, 1);
+});
+
+test("host_offline/host_online and heartbeat_pong reach their handlers", () => {
+  const { client, named } = harness();
+  client.dispatch(JSON.stringify({ type: "host_offline", sessionId: SESSION, graceMs: 150000 }));
+  client.dispatch(JSON.stringify({ type: "host_online", sessionId: SESSION }));
+  client.dispatch(
+    JSON.stringify({
+      type: "heartbeat_pong",
+      sessionId: SESSION,
+      pingId: 1,
+      clientElapsedRealtimeMs: Date.now() - 40,
+      serverElapsedRealtimeMs: 5000,
+    }),
+  );
+  assert.equal(named("hostOffline").length, 1);
+  assert.equal(named("hostOffline")[0].payload.graceMs, 150000);
+  assert.equal(named("hostOnline").length, 1);
+  assert.equal(named("heartbeatPong").length, 1);
+  assert.equal(client.clock.snapshot().hasSample, true);
+  assert.equal(typeof client.serverTimeNowMs(), "number");
+  client.dispatch(JSON.stringify({ type: "host_offline", sessionId: "sess-OTHER", graceMs: 1 }));
+  assert.equal(named("hostOffline").length, 1, "other session ignored");
+});
+
+test("leave sends client_leave before closing", () => {
+  const { client, named } = harness();
+  const sent = [];
+  client.send = (message) => {
+    sent.push(message);
+    return true;
+  };
+  client.leave("Left session");
+  assert.deepEqual(sent, [{ type: "client_leave", sessionId: SESSION, participantId: "p-host" }]);
+  assert.equal(named("stopped")[0].payload, "Left session");
 });
 
 test("malformed frames surface as an error notice, never a crash", () => {

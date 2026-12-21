@@ -10,7 +10,7 @@
  * together/.../SpicetifyWireFixtureTest.kt over test/fixtures/*.json.
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** client_hello — first frame after the socket opens. */
 export function buildClientHello({ sessionId, sessionKey, clientId, displayName }) {
@@ -21,6 +21,15 @@ export function buildClientHello({ sessionId, sessionKey, clientId, displayName 
     sessionKey,
     clientId,
     displayName,
+  };
+}
+
+/** client_leave — explicit leave so the relay ends the room without waiting for grace. */
+export function buildClientLeave({ sessionId, participantId }) {
+  return {
+    type: "client_leave",
+    sessionId,
+    participantId,
   };
 }
 
@@ -59,7 +68,7 @@ export function buildKick({ sessionId, participantId, reason }) {
   return frame;
 }
 
-/** heartbeat_ping — keep-alive; the relay answers heartbeat_pong. */
+/** heartbeat_ping — keep-alive and clock sync; the relay answers heartbeat_pong. */
 export function buildHeartbeatPing({ sessionId, pingId, clientElapsedRealtimeMs }) {
   return {
     type: "heartbeat_ping",

@@ -15,6 +15,10 @@ data class TogetherTrack(
     val artists: List<String> = emptyList(),
     val durationSec: Int = -1,
     val thumbnailUrl: String? = null,
+    // Protocol v2: stable identity of this queue entry, independent of its
+    // position in a sliding window (Spotify queue uid on Spicetify, a synthetic
+    // per-entry id on Android). Blank for legacy producers.
+    val instanceId: String = "",
 )
 
 @Serializable
@@ -51,6 +55,18 @@ data class TogetherRoomState(
     // Lets the activity log name a guest who used control permissions instead
     // of always attributing changes to the host. Unknown to older clients.
     val lastActorId: String = "",
+    // Protocol v2: increments only when the host's playback intent changes
+    // (play/pause, seek, track change, queue/repeat/shuffle). Periodic progress
+    // snapshots keep the same revision so guests can tell an actual jump from
+    // ordinary network delay.
+    val revision: Long = 0L,
+    // Protocol v2: host's estimate of the relay server's monotonic clock when
+    // this state was sampled. Zero while the host has not synced its clock yet.
+    val sentAtServerMs: Long = 0L,
+    // Protocol v2: absolute queue index of queue[0] on the host. `queue` is a
+    // bounded window (up to 15 previous, current, up to 15 upcoming) and
+    // `currentIndex` is relative to that window.
+    val windowStartIndex: Int = 0,
 )
 
 sealed class TogetherRole {

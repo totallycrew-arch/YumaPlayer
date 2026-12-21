@@ -1,6 +1,6 @@
 {
   "type": "server_welcome",
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "sessionId": "sess-01HXYZ",
   "participantId": "p-guest",
   "role": "GUEST",

@@ -34,6 +34,9 @@ $env:TOGETHER_BEARER_TOKEN = "$(openssl rand -hex 32)"   # or any long random st
 node server.js
 ```
 
+The relay speaks **protocol v2** (`PROTOCOL_VERSION = 2`); older clients are
+rejected with `PROTOCOL_MISMATCH` and must be updated together with the relay.
+
 The relay listens on `PORT` (default `8080`) and prints:
 
 ```
@@ -60,6 +63,7 @@ Then in the app/extension settings enter:
 | --- | --- | --- | --- |
 | `TOGETHER_BEARER_TOKEN` | yes | — | Shared secret used by every REST and WebSocket request |
 | `PORT` | no | `8080` | HTTP listen port |
+| `TOGETHER_SESSION_GRACE_MS` | no | `150000` | Reconnect grace for host/guest sockets before an offline host ends the room or a disconnected guest is dropped |
 | `TOGETHER_HOST_URL`¹ | no | — | Not used by the server itself |
 
 ¹ Some platforms inject `PORT`; the relay trusts `X-Forwarded-Proto` /
@@ -114,8 +118,21 @@ browsers block on an HTTPS page.
 - **One instance.** Do not run multiple replicas behind a load balancer without
   sticky sessions — a guest must reach the process that holds the session.
 - **No persistence or history.** Room state is forwarded, never stored.
-- **Host disconnect ends the room.** Guests receive `Host ended the session`.
+- **Host disconnect grace.** Guests receive `host_offline` and keep playing;
+  the session stays alive for 150 s (`TOGETHER_SESSION_GRACE_MS`) so the host
+  can reconnect (`host_online`). An explicit leave or grace expiry ends the
+  room and guests receive `HOST_ENDED`.
+- **Latest-wins forwarding.** `room_state` frames are coalesced per guest under
+  socket backpressure (only the newest snapshot is kept), so slow links never
+  drain a stale backlog.
 - **No rate limiting.** The token is the only gate; keep it private.
+
+## Tests
+
+```bash
+cd server
+npm test
+```
 
 ## Troubleshooting
 

@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ACTOR_WINDOW_MS,
-  BROADCAST_INTERVAL_MS,
+  HOST_POLL_INTERVAL_MS,
+  HostRevisionTracker,
+  IDLE_BROADCAST_INTERVAL_MS,
+  QUEUE_WINDOW_AHEAD,
+  QUEUE_WINDOW_BEHIND,
   buildParticipants,
   buildQueue,
   buildRoomState,
@@ -12,6 +16,8 @@ import {
   guestControlEnabled,
   mapControlAction,
   noteActor,
+  playbackSample,
+  queueSignature,
   resolveActor,
   roomRepeatFromSpotify,
   spotifyRepeatFromRoom,
@@ -45,20 +51,36 @@ function snapshot() {
 }
 
 test("spec constants match the Kotlin module", () => {
-  assert.equal(BROADCAST_INTERVAL_MS, 500); // TogetherPlaybackSync.BroadcastIntervalMs
+  assert.equal(HOST_POLL_INTERVAL_MS, 200); // TogetherPlaybackSync.HostPollIntervalMs
+  assert.equal(IDLE_BROADCAST_INTERVAL_MS, 2000); // TogetherPlaybackSync.IdleBroadcastIntervalMs
+  assert.equal(QUEUE_WINDOW_BEHIND, 15);
+  assert.equal(QUEUE_WINDOW_AHEAD, 15);
   assert.equal(ACTOR_WINDOW_MS, 2000); // ServiceTogetherCoordinator.RemoteActionActorWindowMs
 });
 
 test("queue spans history, current and upcoming with currentIndex after history", () => {
-  const { queue, currentIndex } = buildQueue(snapshot());
+  const { queue, currentIndex, windowStartIndex } = buildQueue(snapshot());
   assert.deepEqual(
     queue.map((track) => track.id),
     [TRACK_A, TRACK_B, TRACK_C, TRACK_D],
   );
   assert.equal(currentIndex, 1);
+  assert.equal(windowStartIndex, 0);
 });
 
-test("track fields mirror TogetherTrack: seconds, single artist, https thumbnail", () => {
+test("queue is bounded to 15 behind and 15 ahead with absolute windowStartIndex", () => {
+  const prev = Array.from({ length: 25 }, (_, i) => item(String(i).padStart(22, "a").slice(0, 22)));
+  const next = Array.from({ length: 25 }, (_, i) => item(String(100 + i).padStart(22, "b").slice(0, 22)));
+  const current = item(TRACK_B);
+  const { queue, currentIndex, windowStartIndex } = buildQueue({ prev, current, next });
+  assert.equal(queue.length, QUEUE_WINDOW_BEHIND + 1 + QUEUE_WINDOW_AHEAD);
+  assert.equal(windowStartIndex, 25 - QUEUE_WINDOW_BEHIND);
+  assert.equal(currentIndex, QUEUE_WINDOW_BEHIND);
+  assert.equal(queue[currentIndex].id, TRACK_B);
+  assert.equal(queue[0].id, prev[25 - QUEUE_WINDOW_BEHIND].uri.slice("spotify:track:".length));
+});
+
+test("track fields mirror TogetherTrack: seconds, single artist, https thumbnail, instanceId", () => {
   const { queue } = buildQueue(snapshot());
   assert.deepEqual(queue[0], {
     id: TRACK_A,
@@ -66,13 +88,39 @@ test("track fields mirror TogetherTrack: seconds, single artist, https thumbnail
     artists: ["A-Wall"],
     durationSec: 225,
     thumbnailUrl: "https://i.scdn.co/image/ab67616d00001e022c025e1e5585b4bdcd0b303f",
+    instanceId: `uid-${TRACK_A}`,
   });
 });
 
 test("missing metadata degrades to the Kotlin defaults", () => {
   const bare = { uri: `spotify:track:${TRACK_C}`, uid: "u", metadata: {} };
   const { queue } = buildQueue({ prev: [], current: bare, next: [] });
-  assert.deepEqual(queue[0], { id: TRACK_C, title: "", artists: [], durationSec: -1 });
+  assert.deepEqual(queue[0], { id: TRACK_C, title: "", artists: [], durationSec: -1, instanceId: "u" });
+});
+
+test("queueSignature tracks entry identity order", () => {
+  const first = queueSignature(snapshot());
+  assert.equal(first, `uid-${TRACK_A}|uid-${TRACK_B}|uid-${TRACK_C}|uid-${TRACK_D}`);
+  const changed = queueSignature({ ...snapshot(), next: [item(TRACK_C)] });
+  assert.notEqual(changed, first);
+});
+
+test("HostRevisionTracker bumps only on intent changes, not progress heartbeats", () => {
+  const tracker = new HostRevisionTracker();
+  const base = {
+    snapshot: snapshot(),
+    spotifyRepeat: 0,
+    shuffleEnabled: false,
+    isPlaying: true,
+    positionMs: 1000,
+  };
+  assert.equal(tracker.observe(playbackSample(base), 0), 1);
+  assert.equal(tracker.observe(playbackSample({ ...base, positionMs: 3000 }), 2000), 1);
+  assert.equal(tracker.observe(playbackSample({ ...base, positionMs: 5060 }), 4000), 1, "jitter ignored");
+  assert.equal(tracker.observe(playbackSample({ ...base, isPlaying: false, positionMs: 5060 }), 4100), 2);
+  assert.equal(tracker.observe(playbackSample({ ...base, isPlaying: false, positionMs: 5060 }), 6000), 2);
+  assert.equal(tracker.observe(playbackSample({ ...base, isPlaying: true, positionMs: 5060, shuffleEnabled: true }), 6100), 3);
+  assert.equal(tracker.observe(playbackSample({ ...base, isPlaying: true, positionMs: 12000, shuffleEnabled: true }), 6300), 4, "seek");
 });
 
 test("non-track entries never reach the wire or shift indices", () => {
@@ -93,9 +141,14 @@ test("no playable current track yields an empty room queue", () => {
   assert.deepEqual(buildQueue({ prev: [item(TRACK_A)], current: null, next: [item(TRACK_C)] }), {
     queue: [],
     currentIndex: 0,
+    windowStartIndex: 0,
   });
   const episode = { uri: "spotify:episode:pod1", uid: "p", metadata: {} };
-  assert.deepEqual(buildQueue({ prev: [], current: episode, next: [] }), { queue: [], currentIndex: 0 });
+  assert.deepEqual(buildQueue({ prev: [], current: episode, next: [] }), {
+    queue: [],
+    currentIndex: 0,
+    windowStartIndex: 0,
+  });
 });
 
 test("repeat modes swap between Spotify and media3 semantics both ways", () => {
@@ -181,6 +234,8 @@ test("room state carries exactly the TogetherRoomState field set", () => {
     positionMs: 65432.4,
     sentAtMs: 1_234_567_890,
     actor: noteActor("p-guest", 1_234_567_800),
+    revision: 5,
+    sentAtServerMs: 1_700_000_000_123,
   });
   assert.deepEqual(Object.keys(state).sort(), [
     "currentIndex",
@@ -192,15 +247,21 @@ test("room state carries exactly the TogetherRoomState field set", () => {
     "queue",
     "queueHash",
     "repeatMode",
+    "revision",
     "sentAtElapsedRealtimeMs",
+    "sentAtServerMs",
     "sessionId",
     "settings",
     "shuffleEnabled",
+    "windowStartIndex",
   ]);
   assert.equal(state.queueHash, ""); // blank is legal → Android falls back to id compare
   assert.equal(state.repeatMode, 2); // Spotify 1 (all) → media3 ALL
   assert.equal(state.positionMs, 65432);
   assert.equal(state.lastActorId, "p-guest"); // actor inside the 2s window
+  assert.equal(state.revision, 5);
+  assert.equal(state.sentAtServerMs, 1_700_000_000_123);
+  assert.equal(state.windowStartIndex, 0);
 });
 
 test("room state normalises position, flags and expired actors", () => {

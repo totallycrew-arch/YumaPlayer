@@ -695,8 +695,10 @@ class MusicService :
     internal var togetherBroadcastJob: Job? get() = configCollector.togetherBroadcastJob; set(v) { configCollector.togetherBroadcastJob = v }
     internal var togetherOnlineConnectJob: Job? get() = configCollector.togetherOnlineConnectJob; set(v) { configCollector.togetherOnlineConnectJob = v }
     internal var togetherClientEventsJob: Job? get() = configCollector.togetherClientEventsJob; set(v) { configCollector.togetherClientEventsJob = v }
+    internal var togetherRoomStateJob: Job? get() = configCollector.togetherRoomStateJob; set(v) { configCollector.togetherRoomStateJob = v }
     internal var togetherHeartbeatJob: Job? get() = configCollector.togetherHeartbeatJob; set(v) { configCollector.togetherHeartbeatJob = v }
     internal var togetherClock: moe.rukamori.archivetune.together.TogetherClock? get() = configCollector.togetherClock; set(v) { configCollector.togetherClock = v }
+    internal var togetherHostRevisionTracker: moe.rukamori.archivetune.together.TogetherHostRevisionTracker? get() = configCollector.togetherHostRevisionTracker; set(v) { configCollector.togetherHostRevisionTracker = v }
     internal var togetherSelfParticipantId: String? get() = configCollector.togetherSelfParticipantId; set(v) { configCollector.togetherSelfParticipantId = v }
     internal var togetherAuthorityParticipantId: String? get() = configCollector.togetherAuthorityParticipantId; set(v) { configCollector.togetherAuthorityParticipantId = v }
     internal var togetherLastAppliedQueueHash: String? get() = configCollector.togetherLastAppliedQueueHash; set(v) { configCollector.togetherLastAppliedQueueHash = v }
@@ -708,6 +710,12 @@ class MusicService :
     internal var togetherLastRemoteAppliedIndex: Int get() = configCollector.togetherLastRemoteAppliedIndex; set(v) { configCollector.togetherLastRemoteAppliedIndex = v }
     internal var togetherLastSentControlAtElapsedMs: Long get() = configCollector.togetherLastSentControlAtElapsedMs; set(v) { configCollector.togetherLastSentControlAtElapsedMs = v }
     internal var togetherLastSentControlAction: moe.rukamori.archivetune.together.ControlAction? get() = configCollector.togetherLastSentControlAction; set(v) { configCollector.togetherLastSentControlAction = v }
+    internal var togetherLastRevision: Long get() = configCollector.togetherLastRevision; set(v) { configCollector.togetherLastRevision = v }
+    internal var togetherLastHostId: String get() = configCollector.togetherLastHostId; set(v) { configCollector.togetherLastHostId = v }
+    internal var togetherLastSentAtServerMs: Long get() = configCollector.togetherLastSentAtServerMs; set(v) { configCollector.togetherLastSentAtServerMs = v }
+    internal var togetherHostOffline: Boolean get() = configCollector.togetherHostOffline; set(v) { configCollector.togetherHostOffline = v }
+    internal var togetherLocalQueueBaseIndex: Int get() = configCollector.togetherLocalQueueBaseIndex; set(v) { configCollector.togetherLocalQueueBaseIndex = v }
+    internal var togetherLocalQueueKeys: List<String> get() = configCollector.togetherLocalQueueKeys; set(v) { configCollector.togetherLocalQueueKeys = v }
 
     internal fun isTogetherApplyingRemote(): Boolean = configCollector.isTogetherApplyingRemote()
     internal val togetherHostId: String get() = configCollector.togetherHostId
@@ -747,8 +755,24 @@ class MusicService :
     internal suspend fun applyHostAddTrack(track: moe.rukamori.archivetune.together.TogetherTrack, mode: moe.rukamori.archivetune.together.AddTrackMode) =
         togetherCoordinator.applyHostAddTrack(track, mode)
 
+    /**
+     * Relay-server clock estimate for protocol v2 `sentAtServerMs`, or null before
+     * the first heartbeat pong / for LAN sessions (which use host elapsed time).
+     */
+    internal fun togetherServerTimeNowMs(): Long? {
+        if (!togetherIsOnlineSession) return null
+        togetherOnlineHost?.serverTimeNowMs()?.let { return it }
+        val snapshot = togetherClock?.snapshot() ?: return null
+        if (!snapshot.hasSample) return null
+        return android.os.SystemClock.elapsedRealtime() + snapshot.estimatedOffsetMs
+    }
+
     internal suspend fun buildTogetherRoomState(sessionId: String, hostId: String): moe.rukamori.archivetune.together.TogetherRoomState =
-        togetherCoordinator.buildTogetherRoomState(sessionId, hostId)
+        togetherCoordinator.buildTogetherRoomState(
+            sessionId = sessionId,
+            hostId = hostId,
+            sentAtServerMs = togetherServerTimeNowMs() ?: 0L,
+        )
 
     internal suspend fun applyRemoteRoomState(state: moe.rukamori.archivetune.together.TogetherRoomState, force: Boolean = false) =
         togetherCoordinator.applyRemoteRoomState(state, force)

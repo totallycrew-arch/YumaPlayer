@@ -89,6 +89,11 @@ class RelaySessionController(
     internal var selfParticipantId: String? = null
     internal var authorityParticipantId: String = HostParticipantId
     internal var guestLastAppliedSentAtMs = 0L
+    internal var guestLastRevision: Long = -1L
+    internal var guestLastHostId: String = ""
+    internal var guestLastSentAtServerMs: Long = 0L
+    internal var hostOffline: Boolean = false
+    internal var hostRevisionTracker: moe.rukamori.archivetune.together.TogetherHostRevisionTracker? = null
     internal var guestDisplayName: String = DefaultGuestName
     internal val participantNames = ConcurrentHashMap<String, String>()
 
@@ -97,6 +102,7 @@ class RelaySessionController(
     internal var broadcastJob: Job? = null
     internal var heartbeatJob: Job? = null
     internal var eventsJob: Job? = null
+    internal var roomStateJob: Job? = null
 
     // --- Entry points (fire-and-forget; follow results via the StateFlows) ---
 
@@ -213,20 +219,27 @@ class RelaySessionController(
         heartbeatJob = null
         eventsJob?.cancelAndJoin()
         eventsJob = null
+        roomStateJob?.cancelAndJoin()
+        roomStateJob = null
 
         clock = null
+        hostRevisionTracker = null
         guestLastAppliedSentAtMs = 0L
+        guestLastRevision = -1L
+        guestLastHostId = ""
+        guestLastSentAtServerMs = 0L
+        hostOffline = false
         selfParticipantId = null
         currentSessionId = null
         participantNames.clear()
 
         val activeClient = client
         client = null
-        activeClient?.disconnect()
+        activeClient?.leave()
 
         val activeHost = onlineHost
         onlineHost = null
-        activeHost?.disconnect()
+        activeHost?.leave()
 
         _roomState.value = null
         _connection.value = RelayConnection.None

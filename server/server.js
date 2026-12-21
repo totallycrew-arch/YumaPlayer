@@ -14,6 +14,7 @@
  *   TOGETHER_BEARER_TOKEN  shared secret clients enter in Music Together settings
  * Optional environment:
  *   PORT                   HTTP port (default 8080)
+ *   TOGETHER_SESSION_GRACE_MS  reconnect grace for host/guest sockets (default 150000)
  */
 
 const express = require('express');
@@ -23,6 +24,11 @@ const crypto = require('crypto');
 
 const PORT = process.env.PORT || 8080;
 const ACCESS_TOKEN = process.env.TOGETHER_BEARER_TOKEN;
+const PROTOCOL_VERSION = 2;
+const SESSION_GRACE_MS = Math.max(0, Number(process.env.TOGETHER_SESSION_GRACE_MS) || 150_000);
+// Start coalescing room_state when a guest socket already has this many bytes
+// queued for the network; only the newest frame is kept pending.
+const ROOM_STATE_BACKPRESSURE_BYTES = 64 * 1024;
 
 if (!ACCESS_TOKEN || !ACCESS_TOKEN.trim()) {
   console.error('TOGETHER_BEARER_TOKEN is required.');
@@ -102,7 +108,10 @@ app.post('/v1/together/sessions', checkAuth, (req, res) => {
     },
     hostWs: null,
     hostParticipantId: null,
-    participants: new Map(), // participantId -> { ws, id, name, isHost, isPending }
+    hostOfflineSince: null,
+    hostOfflineTimer: null,
+    ended: false,
+    participants: new Map(), // participantId -> { ws, id, name, isHost, isPending, isConnected, disconnectTimer }
   };
 
   sessions.set(sessionId, session);
@@ -143,19 +152,132 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 function sendJson(ws, obj) {
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(JSON.stringify(obj));
+    } catch {
+      // Socket died between readyState check and send; close handler cleans up.
+    }
+  }
 }
 
-function broadcast(session, obj, excludeId = null) {
-  for (const [pid, p] of session.participants.entries()) {
-    if (pid !== excludeId && !p.isPending) sendJson(p.ws, obj);
+/**
+ * Latest-wins send for high-frequency frames (room_state): while the socket is
+ * congested only the newest pending frame is kept, so a slow guest drains a
+ * single fresh snapshot instead of a backlog of stale ones.
+ */
+function sendLatest(ws, obj) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  let slot = ws._latestSend;
+  if (!slot) {
+    slot = ws._latestSend = { pending: null, sending: false, timer: null };
   }
+  slot.pending = JSON.stringify(obj);
+  flushLatest(ws);
+}
+
+function flushLatest(ws) {
+  const slot = ws._latestSend;
+  if (!slot || slot.sending || slot.pending === null) return;
+  if (ws.readyState !== WebSocket.OPEN) {
+    slot.pending = null;
+    return;
+  }
+  if (ws.bufferedAmount > ROOM_STATE_BACKPRESSURE_BYTES) {
+    if (!slot.timer) {
+      slot.timer = setTimeout(() => {
+        slot.timer = null;
+        flushLatest(ws);
+      }, 50);
+    }
+    return;
+  }
+  const payload = slot.pending;
+  slot.pending = null;
+  slot.sending = true;
+  try {
+    ws.send(payload, () => {
+      slot.sending = false;
+      if (slot.pending !== null) flushLatest(ws);
+    });
+  } catch {
+    slot.sending = false;
+  }
+}
+
+function broadcast(session, obj, excludeId = null, { coalesce = false } = {}) {
+  for (const [pid, p] of session.participants.entries()) {
+    if (pid !== excludeId && !p.isPending && p.ws) {
+      if (coalesce) sendLatest(p.ws, obj);
+      else sendJson(p.ws, obj);
+    }
+  }
+}
+
+function sendServerError(ws, sessionId, message, code) {
+  sendJson(ws, { type: 'server_error', sessionId, message, code });
+}
+
+function clearTimer(owner, key) {
+  if (owner && owner[key]) {
+    clearTimeout(owner[key]);
+    owner[key] = null;
+  }
+}
+
+/** Removes the session and tells every remaining guest the room is over. */
+function endSession(session, message, code) {
+  if (!session || session.ended) return;
+  session.ended = true;
+  sessions.delete(session.sessionId);
+  clearTimer(session, 'hostOfflineTimer');
+  for (const [pid, p] of session.participants.entries()) {
+    clearTimer(p, 'disconnectTimer');
+    if (p.ws && p.ws.readyState === WebSocket.OPEN) {
+      // The host either left explicitly or already lost its socket; only
+      // guests need to be told that the room is over.
+      if (pid !== session.hostParticipantId) {
+        sendServerError(p.ws, session.sessionId, message, code);
+      }
+      try {
+        p.ws.close();
+      } catch {
+        // already closing
+      }
+    }
+  }
+  session.participants.clear();
+  session.hostWs = null;
+}
+
+function scheduleGuestCleanup(session, participant) {
+  if (participant.isHost) return;
+  clearTimer(participant, 'disconnectTimer');
+  participant.disconnectTimer = setTimeout(() => {
+    participant.disconnectTimer = null;
+    if (session.ended) return;
+    const current = session.participants.get(participant.id);
+    if (!current || current.ws) return;
+    session.participants.delete(participant.id);
+    broadcast(session, {
+      type: 'participant_left',
+      sessionId: session.sessionId,
+      participantId: participant.id,
+      reason: 'Disconnected',
+    });
+  }, SESSION_GRACE_MS);
+  if (typeof participant.disconnectTimer.unref === 'function') participant.disconnectTimer.unref();
+}
+
+function sendToHost(session, obj) {
+  if (session.hostWs) sendJson(session.hostWs, obj);
 }
 
 // 3. WebSocket Relay
 wss.on('connection', (ws) => {
   let currentSession = null;
   let currentParticipantId = null;
+  let currentEntry = null;
 
   ws.on('message', (raw) => {
     let msg;
@@ -164,71 +286,153 @@ wss.on('connection', (ws) => {
     } catch {
       return;
     }
+    if (!msg || typeof msg !== 'object') return;
 
     if (msg.type === 'client_hello') {
       const session = sessions.get(msg.sessionId);
-      if (!session) {
-        sendJson(ws, { type: 'server_error', message: 'Session not found', code: 'NOT_FOUND' });
+      if (!session || session.ended) {
+        sendServerError(ws, msg.sessionId, 'Session not found', 'NOT_FOUND');
+        return ws.close();
+      }
+
+      if (msg.protocolVersion !== PROTOCOL_VERSION) {
+        sendServerError(
+          ws,
+          session.sessionId,
+          `Unsupported protocol version ${PROTOCOL_VERSION} (client sent ${msg.protocolVersion}); update the client.`,
+          'PROTOCOL_MISMATCH',
+        );
         return ws.close();
       }
 
       const isHost = msg.sessionKey === session.hostKey;
       const isGuest = msg.sessionKey === session.guestKey;
       if (!isHost && !isGuest) {
-        sendJson(ws, { type: 'server_error', sessionId: session.sessionId, message: 'Invalid sessionKey' });
+        sendServerError(ws, session.sessionId, 'Invalid sessionKey', 'INVALID_KEY');
         return ws.close();
       }
 
       const participantId = msg.clientId || crypto.randomUUID();
-      const isPending = !isHost && Boolean(session.settings.requireHostApprovalToJoin);
+      const displayName = msg.displayName || (isHost ? 'Host' : 'Guest');
 
       currentSession = session;
       currentParticipantId = participantId;
 
-      const participantInfo = {
-        id: participantId,
-        name: msg.displayName || (isHost ? 'Host' : 'Guest'),
-        isHost,
-        isPending,
-        isConnected: true,
-      };
-
-      session.participants.set(participantId, { ws, ...participantInfo });
       if (isHost) {
+        const hadHost = Boolean(session.hostParticipantId);
+        const wasOffline = session.hostOfflineSince !== null;
+        clearTimer(session, 'hostOfflineTimer');
+        session.hostOfflineSince = null;
+
+        // If an older host socket is still alive (duplicate connect), retire it;
+        // its close handler ignores sockets that no longer own the entry.
+        if (session.hostWs && session.hostWs !== ws) {
+          try {
+            session.hostWs.close();
+          } catch {
+            // ignore
+          }
+        }
+
+        const hostEntry = {
+          id: participantId,
+          name: displayName,
+          isHost: true,
+          isPending: false,
+          isConnected: true,
+          ws,
+          disconnectTimer: null,
+        };
+        clearTimer(session.participants.get(participantId), 'disconnectTimer');
+        session.participants.set(participantId, hostEntry);
         session.hostWs = ws;
         session.hostParticipantId = participantId;
+        currentEntry = hostEntry;
+
+        sendJson(ws, {
+          type: 'server_welcome',
+          protocolVersion: PROTOCOL_VERSION,
+          sessionId: session.sessionId,
+          participantId,
+          role: 'HOST',
+          isPending: false,
+          settings: session.settings,
+        });
+
+        if (wasOffline) {
+          broadcast(session, { type: 'host_online', sessionId: session.sessionId }, participantId);
+        } else if (!hadHost) {
+          broadcast(session, { type: 'participant_joined', sessionId: session.sessionId, participant: participantInfo(hostEntry) }, participantId);
+        }
+        return;
       }
+
+      // Guest
+      const existing = session.participants.get(participantId);
+      const reconnecting = Boolean(existing && !existing.ws);
+      clearTimer(existing, 'disconnectTimer');
+
+      const isPending = existing ? existing.isPending : Boolean(session.settings.requireHostApprovalToJoin);
+      const guestEntry = {
+        id: participantId,
+        name: displayName,
+        isHost: false,
+        isPending,
+        isConnected: true,
+        ws,
+        disconnectTimer: null,
+      };
+      // If another live socket owns this participant id, retire it.
+      if (existing && existing.ws && existing.ws !== ws) {
+        try {
+          existing.ws.close();
+        } catch {
+          // ignore
+        }
+      }
+      session.participants.set(participantId, guestEntry);
+      currentEntry = guestEntry;
 
       sendJson(ws, {
         type: 'server_welcome',
-        protocolVersion: 1,
+        protocolVersion: PROTOCOL_VERSION,
         sessionId: session.sessionId,
         participantId,
-        role: isHost ? 'HOST' : 'GUEST',
+        role: 'GUEST',
         isPending,
         settings: session.settings,
       });
 
       if (isPending) {
-        sendJson(session.hostWs, { type: 'join_request', sessionId: session.sessionId, participant: participantInfo });
-      } else {
-        broadcast(session, { type: 'participant_joined', sessionId: session.sessionId, participant: participantInfo }, participantId);
+        if (!reconnecting) {
+          sendToHost(session, {
+            type: 'join_request',
+            sessionId: session.sessionId,
+            participant: participantInfo(guestEntry),
+          });
+        }
+      } else if (!reconnecting) {
+        broadcast(session, {
+          type: 'participant_joined',
+          sessionId: session.sessionId,
+          participant: participantInfo(guestEntry),
+        }, participantId);
       }
       return;
     }
 
-    if (!currentSession || !currentParticipantId) return;
+    if (!currentSession || !currentParticipantId || currentSession.ended) return;
 
     switch (msg.type) {
       case 'room_state':
         if (currentParticipantId === currentSession.hostParticipantId) {
-          broadcast(currentSession, { type: 'room_state', state: msg.state }, currentParticipantId);
+          broadcast(currentSession, { type: 'room_state', state: msg.state }, currentParticipantId, { coalesce: true });
         }
         break;
 
       case 'control_request':
       case 'add_track_request':
-        sendJson(currentSession.hostWs, msg);
+        if (!currentEntry?.isPending) sendToHost(currentSession, msg);
         break;
 
       case 'join_decision':
@@ -237,10 +441,10 @@ wss.on('connection', (ws) => {
           if (target) {
             if (msg.approved) {
               target.isPending = false;
-              const info = { id: target.id, name: target.name, isHost: false, isPending: false, isConnected: true };
+              const info = participantInfo(target);
               sendJson(target.ws, {
                 type: 'server_welcome',
-                protocolVersion: 1,
+                protocolVersion: PROTOCOL_VERSION,
                 sessionId: currentSession.sessionId,
                 participantId: target.id,
                 role: 'GUEST',
@@ -249,8 +453,10 @@ wss.on('connection', (ws) => {
               });
               broadcast(currentSession, { type: 'participant_joined', sessionId: currentSession.sessionId, participant: info });
             } else {
-              sendJson(target.ws, { type: 'server_error', sessionId: currentSession.sessionId, message: 'Join rejected' });
-              target.ws.close();
+              sendServerError(target.ws, currentSession.sessionId, 'Join rejected', 'JOIN_REJECTED');
+              clearTimer(target, 'disconnectTimer');
+              currentSession.participants.delete(target.id);
+              if (target.ws) target.ws.close();
             }
           }
         }
@@ -260,11 +466,13 @@ wss.on('connection', (ws) => {
         if (currentParticipantId === currentSession.hostParticipantId && currentSession.participants.has(msg.participantId)) {
           const oldHost = currentSession.participants.get(currentParticipantId);
           const newHost = currentSession.participants.get(msg.participantId);
-          if (oldHost) oldHost.isHost = false;
-          newHost.isHost = true;
-          currentSession.hostWs = newHost.ws;
-          currentSession.hostParticipantId = newHost.id;
-          broadcast(currentSession, { type: 'host_transferred', sessionId: currentSession.sessionId, participantId: newHost.id });
+          if (oldHost && newHost.ws) {
+            oldHost.isHost = false;
+            newHost.isHost = true;
+            currentSession.hostWs = newHost.ws;
+            currentSession.hostParticipantId = newHost.id;
+            broadcast(currentSession, { type: 'host_transferred', sessionId: currentSession.sessionId, participantId: newHost.id });
+          }
         }
         break;
 
@@ -273,8 +481,16 @@ wss.on('connection', (ws) => {
         if (currentParticipantId === currentSession.hostParticipantId) {
           const target = currentSession.participants.get(msg.participantId);
           if (target) {
-            sendJson(target.ws, { type: 'server_error', sessionId: currentSession.sessionId, message: msg.reason || 'Removed by host' });
-            target.ws.close();
+            sendServerError(target.ws, currentSession.sessionId, msg.reason || 'Removed by host', msg.type === 'ban' ? 'BANNED' : 'KICKED');
+            clearTimer(target, 'disconnectTimer');
+            currentSession.participants.delete(target.id);
+            if (target.ws) target.ws.close();
+            broadcast(currentSession, {
+              type: 'participant_left',
+              sessionId: currentSession.sessionId,
+              participantId: target.id,
+              reason: msg.type === 'ban' ? 'Banned' : 'Kicked',
+            });
           }
         }
         break;
@@ -290,34 +506,88 @@ wss.on('connection', (ws) => {
         break;
 
       case 'client_leave':
-        ws.close();
+        if (msg.participantId && msg.participantId !== currentParticipantId) break;
+        if (currentParticipantId === currentSession.hostParticipantId) {
+          endSession(currentSession, 'Host ended the session', 'HOST_ENDED');
+        } else {
+          clearTimer(currentEntry, 'disconnectTimer');
+          currentSession.participants.delete(currentParticipantId);
+          broadcast(currentSession, {
+            type: 'participant_left',
+            sessionId: currentSession.sessionId,
+            participantId: currentParticipantId,
+            reason: 'Left',
+          });
+        }
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
         break;
     }
   });
 
   ws.on('close', () => {
-    if (!currentSession || !currentParticipantId) return;
-    currentSession.participants.delete(currentParticipantId);
-    broadcast(currentSession, {
-      type: 'participant_left',
-      sessionId: currentSession.sessionId,
-      participantId: currentParticipantId,
-      reason: 'Disconnected',
-    });
-    if (currentParticipantId === currentSession.hostParticipantId) {
-      for (const [, p] of currentSession.participants.entries()) {
-        sendJson(p.ws, { type: 'server_error', sessionId: currentSession.sessionId, message: 'Host ended the session' });
-        p.ws.close();
+    const session = currentSession;
+    if (!session || session.ended || !currentParticipantId) return;
+    const entry = session.participants.get(currentParticipantId);
+    // Ignore sockets that were already replaced by a newer connection.
+    if (!entry || entry.ws !== ws) return;
+
+    if (currentParticipantId === session.hostParticipantId) {
+      session.hostWs = null;
+      entry.ws = null;
+      entry.isConnected = false;
+      if (session.hostOfflineSince === null) {
+        session.hostOfflineSince = Date.now();
+        broadcast(session, {
+          type: 'host_offline',
+          sessionId: session.sessionId,
+          graceMs: SESSION_GRACE_MS,
+        });
       }
-      sessions.delete(currentSession.sessionId);
+      clearTimer(session, 'hostOfflineTimer');
+      session.hostOfflineTimer = setTimeout(() => {
+        session.hostOfflineTimer = null;
+        if (session.ended || session.hostOfflineSince === null) return;
+        endSession(session, 'Host ended the session', 'HOST_ENDED');
+      }, SESSION_GRACE_MS);
+      if (typeof session.hostOfflineTimer.unref === 'function') session.hostOfflineTimer.unref();
+    } else {
+      entry.ws = null;
+      entry.isConnected = false;
+      scheduleGuestCleanup(session, entry);
     }
   });
 });
+
+function participantInfo(entry) {
+  return {
+    id: entry.id,
+    name: entry.name,
+    isHost: entry.isHost,
+    isPending: entry.isPending,
+    isConnected: entry.isConnected,
+  };
+}
 
 // Keep timeouts well above the 25s client ping interval
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 
-server.listen(PORT, () => {
-  console.log(`YumaPlayer relay listening on port ${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`YumaPlayer relay listening on port ${PORT}`);
+  });
+}
+
+module.exports = {
+  app,
+  server,
+  sessions,
+  endSession,
+  sendLatest,
+  PROTOCOL_VERSION,
+  SESSION_GRACE_MS,
+};

@@ -7,6 +7,7 @@ import {
   PROTOCOL_VERSION,
   belongsToSession,
   buildClientHello,
+  buildClientLeave,
   buildControlRequest,
   buildHeartbeatPing,
   buildJoinDecision,
@@ -61,7 +62,7 @@ test("server_welcome fixture carries role, pending flag and room settings", () =
   assert.equal(typeof message.settings.requireHostApprovalToJoin, "boolean");
 });
 
-test("room_state fixture is session-filterable and carries the queue", () => {
+test("room_state fixture is session-filterable and carries the v2 queue window", () => {
   const { message } = decodeMessage(load("room_state.json"));
   assert.ok(belongsToSession(message, "sess-01HXYZ"));
   assert.ok(!belongsToSession(message, "sess-OTHER"));
@@ -69,6 +70,25 @@ test("room_state fixture is session-filterable and carries the queue", () => {
   assert.equal(message.state.currentIndex, 0);
   assert.equal(message.state.lastActorId, "");
   assert.equal(message.state.positionMs, 65432);
+  assert.equal(message.state.revision, 7);
+  assert.equal(message.state.sentAtServerMs, 1700000000123);
+  assert.equal(message.state.windowStartIndex, 12);
+  assert.equal(message.state.queue[0].instanceId, "uid-entry-1");
+});
+
+test("client_leave builder reproduces the fixture exactly", () => {
+  const fixture = JSON.parse(load("client_leave.json"));
+  const built = buildClientLeave({ sessionId: fixture.sessionId, participantId: fixture.participantId });
+  assert.deepEqual(built, fixture);
+  assert.equal(PROTOCOL_VERSION, 2);
+});
+
+test("host_offline and host_online fixtures decode", () => {
+  const offline = decodeMessage(load("host_offline.json")).message;
+  assert.equal(offline.type, "host_offline");
+  assert.equal(offline.graceMs, 150000);
+  const online = decodeMessage(load("host_online.json")).message;
+  assert.equal(online.type, "host_online");
 });
 
 test("control_request fixture keeps the typed seek action", () => {

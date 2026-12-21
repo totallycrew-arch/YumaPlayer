@@ -84,6 +84,35 @@ class SpicetifyWireFixtureTest {
         assertEquals(65432L, state.positionMs)
         assertEquals(123456789L, state.sentAtElapsedRealtimeMs)
         assertEquals("", state.lastActorId)
+        assertEquals(7L, state.revision)
+        assertEquals(1700000000123L, state.sentAtServerMs)
+        assertEquals(12, state.windowStartIndex)
+        assertEquals(listOf("uid-entry-1", "uid-entry-2"), state.queue.map { it.instanceId })
+    }
+
+    @Test
+    fun v2ControlFixturesDecodeAsTypedMessages() {
+        val offline = TogetherJson.json
+            .decodeFromString(
+                TogetherMessage.serializer(),
+                File(fixturesDir(), "host_offline.json").readText(),
+            ) as HostOffline
+        assertEquals("sess-01HXYZ", offline.sessionId)
+        assertEquals(150_000L, offline.graceMs)
+
+        val online = TogetherJson.json
+            .decodeFromString(
+                TogetherMessage.serializer(),
+                File(fixturesDir(), "host_online.json").readText(),
+            ) as HostOnline
+        assertEquals("sess-01HXYZ", online.sessionId)
+
+        val leave = TogetherJson.json
+            .decodeFromString(
+                TogetherMessage.serializer(),
+                File(fixturesDir(), "client_leave.json").readText(),
+            ) as ClientLeave
+        assertEquals("p-guest", leave.participantId)
     }
 
     @Test

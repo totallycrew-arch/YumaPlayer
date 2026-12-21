@@ -156,21 +156,19 @@ internal suspend fun RelaySessionController.handleGuestEvent(
             startHeartbeat(sessionId, source)
         }
 
-        is TogetherClientEvent.RoomState -> {
-            val state = event.state
-            val stale =
-                TogetherPlaybackSync.isStaleRoomState(
-                    sentAtElapsedRealtimeMs = state.sentAtElapsedRealtimeMs,
-                    lastAppliedSentAtElapsedRealtimeMs = guestLastAppliedSentAtMs,
-                    force = false,
-                )
-            if (stale) return
-            guestLastAppliedSentAtMs = state.sentAtElapsedRealtimeMs
-            applyRoomState(state)
-            val current = sessionState()
-            if (current is TogetherSessionState.Joined) {
-                setSessionState(current.copy(roomState = state))
-            }
+        is TogetherClientEvent.HostOffline -> {
+            hostOffline = true
+            val seconds = ((event.graceMs + 999L) / 1000L).coerceAtLeast(1L)
+            setNotice("Host connection lost — continuing for up to ${seconds}s.")
+        }
+
+        is TogetherClientEvent.HostOnline -> {
+            hostOffline = false
+            setNotice("Host reconnected.")
+        }
+
+        is TogetherClientEvent.Reconnecting -> {
+            if (!hostOffline) setNotice("Reconnecting to relay…")
         }
 
         is TogetherClientEvent.JoinDecision -> {
@@ -238,6 +236,38 @@ internal suspend fun RelaySessionController.handleGuestEvent(
                 receivedAtElapsedMs = event.receivedAtElapsedRealtimeMs,
                 serverElapsedMs = event.pong.serverElapsedRealtimeMs,
             )
+    }
+}
+
+/** V2 ordering + latest-wins application of a guest room state (from [TogetherClient.roomState]). */
+internal suspend fun RelaySessionController.handleGuestRoomState(state: TogetherRoomState) {
+    val stale =
+        TogetherPlaybackSync.isStaleState(
+            state = state,
+            lastRevision = guestLastRevision,
+            lastHostId = guestLastHostId,
+            lastSentAtServerMs = guestLastSentAtServerMs,
+            lastSentAtElapsedRealtimeMs = guestLastAppliedSentAtMs,
+        )
+    if (stale) return
+    val revision = state.revision
+    if (revision > 0L) {
+        if (revision > guestLastRevision || state.hostId != guestLastHostId) {
+            guestLastRevision = revision
+            guestLastSentAtServerMs = state.sentAtServerMs
+        } else if (revision == guestLastRevision) {
+            guestLastSentAtServerMs = maxOf(guestLastSentAtServerMs, state.sentAtServerMs)
+        }
+    } else {
+        guestLastRevision = 0L
+        guestLastSentAtServerMs = 0L
+    }
+    guestLastHostId = state.hostId
+    guestLastAppliedSentAtMs = maxOf(guestLastAppliedSentAtMs, state.sentAtElapsedRealtimeMs)
+    applyRoomState(state)
+    val current = sessionState()
+    if (current is TogetherSessionState.Joined) {
+        setSessionState(current.copy(roomState = state))
     }
 }
 

@@ -51,6 +51,7 @@ class TogetherOnlineHost(
     private val bearerToken: String? = null,
     private val log: TogetherLog = TogetherLog.NoOp,
     private val onError: (Throwable) -> Unit = {},
+    private val elapsedRealtimeMs: () -> Long = DefaultElapsedRealtimeMs,
 ) {
     private val client =
         TogetherHttpClients.newKtorClient(
@@ -73,8 +74,19 @@ class TogetherOnlineHost(
 
     private var session: WebSocketSession? = null
     private var loopJob: Job? = null
+    private var heartbeatJob: Job? = null
     private var hostParticipantId: String? = null
     private var authorityParticipantId: String? = null
+
+    /** Clock offset to the relay, learned from heartbeat_pong. */
+    val clock: TogetherClock = TogetherClock()
+
+    /** Relay-server monotonic time estimate, or null until the first pong. */
+    fun serverTimeNowMs(): Long? {
+        val snapshot = clock.snapshot()
+        if (!snapshot.hasSample) return null
+        return elapsedRealtimeMs() + snapshot.estimatedOffsetMs
+    }
 
     /**
      * True while [disconnect] is tearing the socket down on purpose. Intentional closes must not
@@ -112,6 +124,7 @@ class TogetherOnlineHost(
     suspend fun connect(wsUrl: String): Throwable? {
         disconnect()
         closing = false
+        clock.reset()
         hostParticipantId = null
         authorityParticipantId = null
         guests.clear()
@@ -145,6 +158,7 @@ class TogetherOnlineHost(
                             displayName = hostDisplayName.trim(),
                         )
                     send(TogetherJson.json.encodeToString(TogetherMessage.serializer(), hello))
+                    startHeartbeat()
                     runLoop(this, candidate)
                 }
                 return null
@@ -209,8 +223,51 @@ class TogetherOnlineHost(
         return if (detail == null) "Connection failed" else "Connection failed: $detail"
     }
 
+    private fun startHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob =
+            scope.launch {
+                var pingId = 0L
+                while (true) {
+                    val current = session ?: break
+                    runCatching {
+                        current.send(
+                            TogetherJson.json.encodeToString(
+                                TogetherMessage.serializer(),
+                                HeartbeatPing(
+                                    sessionId = sessionId,
+                                    pingId = pingId++,
+                                    clientElapsedRealtimeMs = elapsedRealtimeMs(),
+                                ),
+                            ),
+                        )
+                    }
+                    kotlinx.coroutines.delay(2_000L)
+                }
+            }
+    }
+
+    /** Explicit leave: tells the relay to end the room immediately, then closes. */
+    suspend fun leave() {
+        val pid = hostParticipantId
+        val socket = session
+        if (pid != null && socket != null) {
+            runCatching {
+                socket.send(
+                    TogetherJson.json.encodeToString(
+                        TogetherMessage.serializer(),
+                        ClientLeave(sessionId = sessionId, participantId = pid),
+                    ),
+                )
+            }
+        }
+        disconnect()
+    }
+
     suspend fun disconnect() {
         closing = true
+        heartbeatJob?.cancel()
+        heartbeatJob = null
         loopJob?.cancel()
         loopJob?.cancelAndJoin()
         loopJob = null
@@ -472,8 +529,31 @@ class TogetherOnlineHost(
                                 if (message.sessionId == sessionId) onEvent?.invoke(TogetherServerEvent.AddTrackRequested(message))
                             }
 
+                            is HeartbeatPong -> {
+                                if (message.sessionId == sessionId) {
+                                    clock.onPong(
+                                        sentAtElapsedMs = message.clientElapsedRealtimeMs,
+                                        receivedAtElapsedMs = elapsedRealtimeMs(),
+                                        serverElapsedMs = message.serverElapsedRealtimeMs,
+                                    )
+                                }
+                            }
+
+                            is HostOffline -> {
+                                if (message.sessionId == sessionId) {
+                                    log.d("TogetherDebug", "online host received host_offline (relay noticed socket loss)")
+                                }
+                            }
+
+                            is HostOnline -> {
+                                if (message.sessionId == sessionId) {
+                                    log.d("TogetherDebug", "online host received host_online")
+                                }
+                            }
+
                             is ServerError -> {
-                                onEvent?.invoke(TogetherServerEvent.Error(message.message, null))
+                                log.w("TogetherDebug", "online host server error: ${message.message} (${message.code})")
+                                onEvent?.invoke(TogetherServerEvent.Error(message.message))
                             }
 
                             else -> {
@@ -490,6 +570,8 @@ class TogetherOnlineHost(
                     // real cause as "Connection failed: StandaloneCoroutine was cancelled".
                     log.w("TogetherDebug", "online host connection loop failed", t)
                 } finally {
+                    heartbeatJob?.cancel()
+                    heartbeatJob = null
                     hostParticipantId = null
                     authorityParticipantId = null
                     guests.clear()

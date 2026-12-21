@@ -9,7 +9,7 @@ package moe.rukamori.archivetune.together
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-const val TogetherProtocolVersion: Int = 1
+const val TogetherProtocolVersion: Int = 2
 
 @Serializable
 sealed interface TogetherMessage
@@ -125,6 +125,19 @@ data class HeartbeatPong(
     val pingId: Long,
     val clientElapsedRealtimeMs: Long,
     val serverElapsedRealtimeMs: Long,
+) : TogetherMessage
+
+@Serializable
+@SerialName("host_offline")
+data class HostOffline(
+    val sessionId: String,
+    val graceMs: Long,
+) : TogetherMessage
+
+@Serializable
+@SerialName("host_online")
+data class HostOnline(
+    val sessionId: String,
 ) : TogetherMessage
 
 @Serializable

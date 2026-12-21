@@ -18,14 +18,16 @@
         "title": "Never Gonna Give You Up",
         "artists": ["Rick Astley"],
         "durationSec": 213,
-        "thumbnailUrl": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        "thumbnailUrl": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        "instanceId": "uid-entry-1"
       },
       {
         "id": "9bZkp7q19f0",
         "title": "Gangnam Style",
         "artists": ["PSY"],
         "durationSec": 253,
-        "thumbnailUrl": "https://i.ytimg.com/vi/9bZkp7q19f0/hqdefault.jpg"
+        "thumbnailUrl": "https://i.ytimg.com/vi/9bZkp7q19f0/hqdefault.jpg",
+        "instanceId": "uid-entry-2"
       }
     ],
     "queueHash": "fixture-hash-0001",
@@ -35,6 +37,9 @@
     "repeatMode": 0,
     "shuffleEnabled": false,
     "sentAtElapsedRealtimeMs": 123456789,
-    "lastActorId": ""
+    "lastActorId": "",
+    "revision": 7,
+    "sentAtServerMs": 1700000000123,
+    "windowStartIndex": 12
   }
 }

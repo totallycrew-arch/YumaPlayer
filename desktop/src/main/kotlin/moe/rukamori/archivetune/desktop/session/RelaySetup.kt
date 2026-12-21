@@ -120,6 +120,17 @@ internal suspend fun RelaySessionController.runGuestSession(
     currentSessionId = resolved.sessionId
     selfParticipantId = null
     guestLastAppliedSentAtMs = 0L
+    guestLastRevision = -1L
+    guestLastHostId = ""
+    guestLastSentAtServerMs = 0L
+    hostOffline = false
+
+    roomStateJob?.cancel()
+    roomStateJob =
+        scope.launch {
+            // Conflated latest-wins state flow: stale frames never queue up.
+            c.roomState.collect { state -> if (state != null) handleGuestRoomState(state) }
+        }
 
     eventsJob?.cancel()
     eventsJob =

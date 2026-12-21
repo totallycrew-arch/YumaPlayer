@@ -12,7 +12,9 @@
 import { createSession } from "./api.js";
 import { TogetherClient } from "./client.js";
 import {
-  BROADCAST_INTERVAL_MS,
+  HOST_POLL_INTERVAL_MS,
+  HostRevisionTracker,
+  IDLE_BROADCAST_INTERVAL_MS,
   buildParticipants,
   buildRoomState,
   directSpotifyUri,
@@ -20,6 +22,7 @@ import {
   guestControlEnabled,
   mapControlAction,
   noteActor,
+  playbackSample,
 } from "./hoststate.js";
 import * as player from "./player.js";
 import { buildJoinDecision, buildKick, buildRoomStateMessage } from "./protocol.js";
@@ -48,6 +51,10 @@ export class HostSession {
     this.myParticipantId = null;
     this.guests = new Map(); // participantId → {id, name, isPending}
     this.actor = null;
+    this.revisionTracker = new HostRevisionTracker();
+    this.lastBroadcastRevision = 0;
+    this.lastBroadcastSignature = "";
+    this.lastBroadcastAtMs = 0;
     this.stopBroadcast();
   }
 
@@ -106,8 +113,8 @@ export class HostSession {
 
   startBroadcast() {
     this.stopBroadcast();
-    this.broadcast();
-    this.broadcastTimer = setInterval(() => this.broadcast(), BROADCAST_INTERVAL_MS);
+    this.sampleAndBroadcast(true);
+    this.broadcastTimer = setInterval(() => this.sampleAndBroadcast(false), HOST_POLL_INTERVAL_MS);
   }
 
   stopBroadcast() {
@@ -115,23 +122,59 @@ export class HostSession {
     this.broadcastTimer = null;
   }
 
-  broadcast() {
+  /**
+   * Poll the local player every HOST_POLL_INTERVAL_MS: a revision bump or any
+   * room-setting/roster change broadcasts immediately; otherwise a progress
+   * heartbeat goes out every IDLE_BROADCAST_INTERVAL_MS. The payload stays a
+   * bounded queue window and carries relay-synced timestamps.
+   */
+  sampleAndBroadcast(force) {
     if (!this.client || this.sessionId === null || this.myParticipantId === null) return;
+    const now = Date.now();
+    const snapshot = player.queueSnapshot();
+    const spotifyRepeat = player.getRepeat();
+    const shuffleEnabled = player.getShuffle();
+    const isPlaying = player.isPlaying();
+    const positionMs = player.getProgress();
+    const revision = this.revisionTracker.observe(
+      playbackSample({ snapshot, spotifyRepeat, shuffleEnabled, isPlaying, positionMs }),
+      now,
+    );
     const state = buildRoomState({
       sessionId: this.sessionId,
       hostId: this.myParticipantId,
       participants: buildParticipants(this.myParticipantId, this.settings.displayName || "Host", this.guests),
       settings: this.roomSettings,
-      snapshot: player.queueSnapshot(),
-      spotifyRepeat: player.getRepeat(),
-      shuffleEnabled: player.getShuffle(),
-      isPlaying: player.isPlaying(),
-      positionMs: player.getProgress(),
-      sentAtMs: Date.now(),
+      snapshot,
+      spotifyRepeat,
+      shuffleEnabled,
+      isPlaying,
+      positionMs,
+      sentAtMs: now,
       actor: this.actor,
+      revision,
+      sentAtServerMs: this.client.serverTimeNowMs() ?? 0,
     });
+    const signature = JSON.stringify([
+      revision,
+      state.settings,
+      state.participants,
+      state.lastActorId,
+    ]);
+    const due = now - this.lastBroadcastAtMs >= IDLE_BROADCAST_INTERVAL_MS;
+    if (!force && revision === this.lastBroadcastRevision && signature === this.lastBroadcastSignature && !due) {
+      return;
+    }
     // false while the socket reconnects — the next tick retries.
-    this.client.send(buildRoomStateMessage(state));
+    if (this.client.send(buildRoomStateMessage(state))) {
+      this.lastBroadcastRevision = revision;
+      this.lastBroadcastSignature = signature;
+      this.lastBroadcastAtMs = now;
+    }
+  }
+
+  broadcast() {
+    this.sampleAndBroadcast(true);
   }
 
   // ---- guest requests ----

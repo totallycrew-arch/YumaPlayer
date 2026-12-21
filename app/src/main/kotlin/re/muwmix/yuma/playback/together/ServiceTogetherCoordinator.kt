@@ -7,9 +7,20 @@
 package re.muwmix.yuma.playback.together
 
 import android.os.SystemClock
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import moe.rukamori.archivetune.together.TogetherDriftAction
+import moe.rukamori.archivetune.together.TogetherHostRevisionTracker
+import moe.rukamori.archivetune.together.TogetherPlaybackSample
+import moe.rukamori.archivetune.together.TogetherQueueWindow
+import moe.rukamori.archivetune.together.TogetherQueueWindowBuilder
+import moe.rukamori.archivetune.together.TogetherQueueWindowMerger
+import moe.rukamori.archivetune.together.currentAbsoluteIndex
+import moe.rukamori.archivetune.together.currentTrack
+import moe.rukamori.archivetune.together.queueIdentityKey
+import kotlin.math.abs
 import re.muwmix.yuma.R
 import re.muwmix.yuma.extensions.mediaItems
 import re.muwmix.yuma.extensions.metadata
@@ -29,8 +40,8 @@ import moe.rukamori.archivetune.together.TogetherTrack
 import moe.rukamori.archivetune.together.TogetherTrackIds
 import re.muwmix.yuma.utils.md5
 // How long a guest's control request keeps attribution in the broadcast room state.
-// Covers apply → next broadcast (BroadcastIntervalMs = 500ms) with margin, while
-// limiting misattribution if the host acts right after a guest.
+// Intent changes broadcast immediately on the next 200 ms host poll; the window
+// limits misattribution if the host acts right after a guest.
 private const val RemoteActionActorWindowMs = 2_000L
 
 internal class ServiceTogetherCoordinator(
@@ -174,38 +185,72 @@ internal class ServiceTogetherCoordinator(
     suspend fun buildTogetherRoomState(
         sessionId: String,
         hostId: String,
+        sentAtServerMs: Long = 0L,
     ): TogetherRoomState =
         withContext(Dispatchers.Main) {
             val player = playerProvider()
+            // Protocol v2: stable per-entry instance ids even with duplicate tracks.
+            val occurrences = HashMap<String, Int>()
             val tracks =
                 player.mediaItems.mapNotNull { it.metadata }.map { meta ->
+                    val occurrence = occurrences.merge(meta.id, 1, Int::plus) ?: 1
                     TogetherTrack(
                         id = meta.id,
                         title = meta.title,
                         artists = meta.artists.map { it.name },
                         durationSec = meta.duration,
                         thumbnailUrl = meta.thumbnailUrl,
+                        instanceId = "${meta.id}#${occurrence - 1}",
                     )
                 }
 
-            val queueHash = md5(tracks.joinToString(separator = "|") { it.id })
+            val absoluteIndex = player.currentMediaItemIndex.coerceIn(0, (tracks.size - 1).coerceAtLeast(0))
+            val window = TogetherQueueWindowBuilder.around(tracks, absoluteIndex)
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+            val positionMs = player.currentPosition.coerceAtLeast(0L)
+            val tracker =
+                configCollector.togetherHostRevisionTracker
+                    ?: TogetherHostRevisionTracker().also { configCollector.togetherHostRevisionTracker = it }
+            val revision =
+                tracker.observe(
+                    TogetherPlaybackSample(
+                        anchorKey = tracks.getOrNull(absoluteIndex)?.queueIdentityKey().orEmpty(),
+                        isPlaying = isPlaying,
+                        repeatMode = player.repeatMode,
+                        shuffleEnabled = player.shuffleModeEnabled,
+                        queueSignature = tracks.joinToString("|") { it.queueIdentityKey() },
+                        positionMs = positionMs,
+                    ),
+                    nowElapsed,
+                )
+            val queueHash = md5(window.tracks.joinToString(separator = "|") { it.queueIdentityKey() })
 
             TogetherRoomState(
                 sessionId = sessionId,
                 hostId = hostId,
                 settings = TogetherRoomSettings(),
                 participants = emptyList(),
-                queue = tracks,
+                queue = window.tracks,
                 queueHash = queueHash,
-                currentIndex = player.currentMediaItemIndex.coerceAtLeast(0),
-                isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED,
-                positionMs = player.currentPosition.coerceAtLeast(0L),
+                currentIndex = window.currentIndex,
+                isPlaying = isPlaying,
+                positionMs = positionMs,
                 repeatMode = player.repeatMode,
                 shuffleEnabled = player.shuffleModeEnabled,
-                sentAtElapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                sentAtElapsedRealtimeMs = nowElapsed,
                 lastActorId = resolveActionActor(hostId),
+                revision = revision,
+                sentAtServerMs = sentAtServerMs.coerceAtLeast(0L),
+                windowStartIndex = window.windowStartIndex,
             )
         }
+
+    private fun resetPlaybackSpeed(player: Player) {
+        if (player.playbackParameters.speed != 1f) {
+            player.playbackParameters = PlaybackParameters(1f)
+        }
+    }
 
     suspend fun applyRemoteRoomState(
         state: TogetherRoomState,
@@ -218,10 +263,10 @@ internal class ServiceTogetherCoordinator(
         if (force) {
             delegate.clearPendingGuestControl()
         } else if (pending != null) {
-            val currentTrackId = state.queue.getOrNull(state.currentIndex.coerceAtLeast(0))?.id
+            val currentTrackId = state.currentTrack()?.id
             val mismatch =
                 (pending.desiredIsPlaying != null && state.isPlaying != pending.desiredIsPlaying) ||
-                    (pending.desiredIndex != null && state.currentIndex != pending.desiredIndex) ||
+                    (pending.desiredIndex != null && state.currentAbsoluteIndex() != pending.desiredIndex) ||
                     (pending.desiredTrackId != null &&
                         !TogetherTrackIds.matches(currentTrackId, pending.desiredTrackId))
             if (now >= pending.expiresAtElapsedMs) {
@@ -240,10 +285,15 @@ internal class ServiceTogetherCoordinator(
 
         val sentAt = state.sentAtElapsedRealtimeMs
         val lastAppliedSentAt = configCollector.togetherLastAppliedRoomStateSentAtElapsedMs
+        val lastRevision = configCollector.togetherLastRevision
+        val lastHostId = configCollector.togetherLastHostId
         val stale =
-            TogetherPlaybackSync.isStaleRoomState(
-                sentAtElapsedRealtimeMs = sentAt,
-                lastAppliedSentAtElapsedRealtimeMs = lastAppliedSentAt,
+            TogetherPlaybackSync.isStaleState(
+                state = state,
+                lastRevision = lastRevision,
+                lastHostId = lastHostId,
+                lastSentAtServerMs = configCollector.togetherLastSentAtServerMs,
+                lastSentAtElapsedRealtimeMs = lastAppliedSentAt,
                 force = force,
             )
         // NOTE: do not read player state here — this runs on the caller's
@@ -251,12 +301,19 @@ internal class ServiceTogetherCoordinator(
         if (stale) {
             return
         }
+        val discontinuity =
+            TogetherPlaybackSync.isDiscontinuity(
+                state = state,
+                lastRevision = lastRevision,
+                lastHostId = lastHostId,
+                force = force,
+            )
 
         val targetPos =
             TogetherPlaybackSync.targetPositionMs(
                 state = state,
                 isOnlineSession = configCollector.togetherIsOnlineSession,
-                clockSnapshot = if (configCollector.togetherIsOnlineSession) null else configCollector.togetherClock?.snapshot(),
+                clockSnapshot = configCollector.togetherClock?.snapshot(),
                 nowElapsedRealtimeMs = now,
             )
 
@@ -274,77 +331,142 @@ internal class ServiceTogetherCoordinator(
                 val desiredMetadata = state.queue.map { it.toMediaMetadata() }
                 SpotifyPlaceholders.register(desiredMetadata)
                 val desiredItems = desiredMetadata.map { it.toMediaItem() }
-                val desiredIds = desiredMetadata.map { it.id }
-                val desiredHash = state.queueHash
-                val localIds = player.mediaItems.mapNotNull { it.metadata?.id ?: it.mediaId }.filter { it.isNotBlank() }
-                val localHash =
-                    if (localIds.isEmpty()) {
-                        ""
-                    } else {
-                        md5(localIds.joinToString(separator = "|"))
-                    }
-                val needsRebuild =
-                    TogetherPlaybackSync.needsQueueRebuild(
-                        desiredHash = desiredHash,
-                        desiredIds = desiredIds,
-                        localHash = localHash,
-                        localIds = localIds,
+                val window =
+                    TogetherQueueWindow(
+                        tracks = state.queue,
+                        currentIndex = state.currentIndex.coerceAtLeast(0),
+                        windowStartIndex = state.windowStartIndex.coerceAtLeast(0),
                     )
-
-                if (desiredItems.isNotEmpty() && needsRebuild) {
-                    configCollector.togetherLastAppliedQueueHash = desiredHash.ifBlank { localHash }
-                    val startIndex = state.currentIndex.coerceIn(0, desiredItems.lastIndex)
-                    delegate.suppressAutoPlayback = false
-                    delegate.currentQueue =
-                        ListQueue(
-                            title = delegate.getString(R.string.music_player),
-                            items = desiredItems,
-                            startIndex = startIndex,
-                            position = targetPos,
+                val windowKeys = window.tracks.map { it.queueIdentityKey() }
+                val localKeys = configCollector.togetherLocalQueueKeys
+                val localBase = configCollector.togetherLocalQueueBaseIndex
+                val localKeysValid =
+                    localKeys.isNotEmpty() &&
+                        localBase >= 0 &&
+                        player.mediaItemCount == localKeys.size
+                val mergePlan =
+                    if (localKeysValid) {
+                        TogetherQueueWindowMerger.plan(
+                            localBaseIndex = localBase,
+                            localKeys = localKeys,
+                            window = window,
+                            queueUnchanged = true,
                         )
-                    delegate.queueTitle = null
-                    player.setMediaItems(desiredItems, startIndex, targetPos)
-                    player.prepare()
-                    player.repeatMode = state.repeatMode
-                    player.shuffleModeEnabled = state.shuffleEnabled
-                    player.playWhenReady = state.isPlaying
-                    configCollector.togetherLastRemoteAppliedIndex = startIndex
-                } else {
-                    val index =
-                        if (player.mediaItemCount > 0) {
-                            state.currentIndex.coerceIn(0, player.mediaItemCount - 1)
-                        } else {
-                            0
-                        }
-                    val indexChanged = player.mediaItemCount > 0 && index != player.currentMediaItemIndex
+                    } else {
+                        null
+                    }
 
-                    if (indexChanged) {
+                if (desiredItems.isNotEmpty()) {
+                    if (mergePlan == null || mergePlan.rebuild) {
+                        val startIndex = window.currentIndex.coerceIn(0, desiredItems.lastIndex)
+                        configCollector.togetherLocalQueueBaseIndex = window.windowStartIndex
+                        configCollector.togetherLocalQueueKeys = windowKeys
+                        configCollector.togetherLastAppliedQueueHash = state.queueHash.ifBlank { "" }
+                        delegate.suppressAutoPlayback = false
+                        delegate.currentQueue =
+                            ListQueue(
+                                title = delegate.getString(R.string.music_player),
+                                items = desiredItems,
+                                startIndex = startIndex,
+                                position = targetPos,
+                            )
+                        delegate.queueTitle = null
+                        player.setMediaItems(desiredItems, startIndex, targetPos)
+                        player.prepare()
                         if (player.repeatMode != state.repeatMode) player.repeatMode = state.repeatMode
                         if (player.shuffleModeEnabled != state.shuffleEnabled) player.shuffleModeEnabled = state.shuffleEnabled
-                        player.seekTo(index, targetPos)
-                        player.prepare()
+                        resetPlaybackSpeed(player)
                         player.playWhenReady = state.isPlaying
+                        configCollector.togetherLastRemoteAppliedIndex = startIndex
                     } else {
+                        // Sliding window: append new upcoming entries and trim
+                        // departed history without rebuilding the live queue.
+                        if (mergePlan.appended.isNotEmpty()) {
+                            val appendedItems = mergePlan.appended.map { it.toMediaMetadata().toMediaItem() }
+                            player.addMediaItems(appendedItems)
+                        }
+                        if (mergePlan.trimFromIndex in 0 until player.mediaItemCount) {
+                            player.removeMediaItems(mergePlan.trimFromIndex, player.mediaItemCount)
+                        }
+                        val keptKeys =
+                            if (mergePlan.trimFromIndex >= 0) localKeys.take(mergePlan.trimFromIndex) else localKeys
+                        configCollector.togetherLocalQueueKeys = keptKeys + mergePlan.appended.map { it.queueIdentityKey() }
+
+                        val index =
+                            if (player.mediaItemCount > 0) {
+                                mergePlan.localCurrentIndex.coerceIn(0, player.mediaItemCount - 1)
+                            } else {
+                                0
+                            }
+                        val indexChanged = player.mediaItemCount > 0 && index != player.currentMediaItemIndex
                         val playbackStateChanged = player.playWhenReady != state.isPlaying
                         if (player.repeatMode != state.repeatMode) player.repeatMode = state.repeatMode
                         if (player.shuffleModeEnabled != state.shuffleEnabled) player.shuffleModeEnabled = state.shuffleEnabled
-                        if (playbackStateChanged) player.playWhenReady = state.isPlaying
-                        val shouldSeekForDrift =
-                            TogetherPlaybackSync.shouldSeekForDrift(
-                                currentPositionMs = player.currentPosition,
-                                targetPositionMs = targetPos,
-                                isPlaying = state.isPlaying,
-                                isOnlineSession = configCollector.togetherIsOnlineSession,
-                            )
-                        if (shouldSeekForDrift || (playbackStateChanged && !state.isPlaying)) {
-                            player.seekTo(targetPos)
+
+                        if (indexChanged) {
+                            resetPlaybackSpeed(player)
+                            player.seekTo(index, targetPos)
                             player.prepare()
+                            player.playWhenReady = state.isPlaying
+                        } else {
+                            if (playbackStateChanged) {
+                                player.playWhenReady = state.isPlaying
+                            }
+                            if (discontinuity) {
+                                // Intent change: hard sync point when the position moved.
+                                if (abs(player.currentPosition - targetPos) > TogetherPlaybackSync.SoftDriftStopMs) {
+                                    resetPlaybackSpeed(player)
+                                    player.seekTo(targetPos)
+                                    player.prepare()
+                                }
+                                if (!state.isPlaying) resetPlaybackSpeed(player)
+                            } else if (state.isPlaying && !playbackStateChanged) {
+                                // Progress heartbeat: deadband / gentle speed nudge / rare seek.
+                                when (
+                                    val action =
+                                        TogetherPlaybackSync.driftAction(
+                                            currentPositionMs = player.currentPosition,
+                                            targetPositionMs = targetPos,
+                                            isPlaying = state.isPlaying,
+                                            canAdjustSpeed = true,
+                                            isBuffering = player.playbackState == Player.STATE_BUFFERING,
+                                        )
+                                ) {
+                                    is TogetherDriftAction.Seek -> {
+                                        player.seekTo(action.targetPositionMs)
+                                        player.prepare()
+                                    }
+
+                                    is TogetherDriftAction.AdjustSpeed -> {
+                                        if (player.playbackParameters.speed != action.speed) {
+                                            player.playbackParameters = PlaybackParameters(action.speed)
+                                        }
+                                    }
+
+                                    TogetherDriftAction.ResetSpeed -> resetPlaybackSpeed(player)
+                                    TogetherDriftAction.None -> Unit
+                                }
+                            }
                         }
+                        configCollector.togetherLastRemoteAppliedIndex = index
                     }
-                    configCollector.togetherLastRemoteAppliedIndex = index
                 }
                 configCollector.togetherLastRemoteAppliedPlayWhenReady = state.isPlaying
-                configCollector.togetherLastAppliedRoomStateSentAtElapsedMs = sentAt
+                configCollector.togetherLastAppliedRoomStateSentAtElapsedMs = maxOf(lastAppliedSentAt, sentAt)
+                val revision = state.revision
+                if (revision > 0L) {
+                    if (revision > lastRevision || state.hostId != lastHostId) {
+                        configCollector.togetherLastRevision = revision
+                        configCollector.togetherLastSentAtServerMs = state.sentAtServerMs
+                    } else if (revision == lastRevision) {
+                        configCollector.togetherLastSentAtServerMs =
+                            maxOf(configCollector.togetherLastSentAtServerMs, state.sentAtServerMs)
+                    }
+                } else {
+                    configCollector.togetherLastRevision = 0L
+                    configCollector.togetherLastSentAtServerMs = 0L
+                }
+                configCollector.togetherLastHostId = state.hostId
                 configCollector.togetherSessionState.value =
                     TogetherSessionState.Joined(
                         role = TogetherRole.Guest,

@@ -10,8 +10,15 @@
  * test/hoststate.test.js.
  */
 
-/** Host broadcasts room state on this cadence (Android: BroadcastIntervalMs). */
-export const BROADCAST_INTERVAL_MS = 500;
+/** How often the host samples the local player looking for intent changes (TogetherPlaybackSync.HostPollIntervalMs). */
+export const HOST_POLL_INTERVAL_MS = 200;
+/** Progress-only heartbeat cadence while the host intent is unchanged (TogetherPlaybackSync.IdleBroadcastIntervalMs). */
+export const IDLE_BROADCAST_INTERVAL_MS = 2000;
+/** Retained alias for callers that still refer to the broadcast cadence. */
+export const BROADCAST_INTERVAL_MS = IDLE_BROADCAST_INTERVAL_MS;
+/** Bounded queue window carried in every room state (TogetherPlaybackSync.QueueWindowBehind/Ahead). */
+export const QUEUE_WINDOW_BEHIND = 15;
+export const QUEUE_WINDOW_AHEAD = 15;
 /** A guest's request keeps lastActorId attribution for this long (Android: 2000ms). */
 export const ACTOR_WINDOW_MS = 2000;
 
@@ -126,18 +133,103 @@ function trackFromItem(item) {
   } else if (image.startsWith("https://")) {
     track.thumbnailUrl = image;
   }
+  // Protocol v2: stable queue-entry identity independent of window position.
+  track.instanceId = typeof item.uid === "string" ? item.uid : "";
   return track;
 }
 
 /**
- * Build the wire queue + currentIndex from a live snapshot (player.js
- * queueSnapshot). queueHash stays blank: Android's needsQueueRebuild falls
- * back to id-list comparison when the hash is blank, so no md5 port needed.
- * @returns {{queue: object[], currentIndex: number}}
+ * Build the bounded wire queue window + relative currentIndex from a live
+ * snapshot (player.js queueSnapshot). Only up to QUEUE_WINDOW_BEHIND entries
+ * before and QUEUE_WINDOW_AHEAD after the current track travel on the wire;
+ * windowStartIndex carries the absolute position so guests can merge slides.
+ * queueHash stays blank: Android's needsQueueRebuild falls back to id-list
+ * comparison when the hash is blank, so no md5 port needed.
+ * @returns {{queue: object[], currentIndex: number, windowStartIndex: number}}
  */
-export function buildQueue(snapshot) {
+export function buildQueue(snapshot, maxBehind = QUEUE_WINDOW_BEHIND, maxAhead = QUEUE_WINDOW_AHEAD) {
   const { list, currentIndex } = roomQueueOf(snapshot);
-  return { queue: list.map(trackFromItem), currentIndex };
+  if (list.length === 0) return { queue: [], currentIndex: 0, windowStartIndex: 0 };
+  const start = Math.max(0, currentIndex - Math.max(0, maxBehind));
+  const end = Math.min(list.length, currentIndex + Math.max(0, maxAhead) + 1);
+  return {
+    queue: list.slice(start, end).map(trackFromItem),
+    currentIndex: currentIndex - start,
+    windowStartIndex: start,
+  };
+}
+
+/** Identity key of one queue entry (prefers instanceId/uid, falls back to track id). */
+function entryIdentityKey(item) {
+  const uid = typeof item?.uid === "string" ? item.uid.trim() : "";
+  return uid || canonicalTrackId(trackIdOf(item));
+}
+
+/** Signature of the full host queue structure: detects inserts/removals/reorders. */
+export function queueSignature(snapshot) {
+  const { list } = roomQueueOf(snapshot);
+  return list.map(entryIdentityKey).join("|");
+}
+
+/**
+ * Host-side playback intent sample. [anchorKey] changes when the current entry
+ * changes; only a real discontinuity bumps the revision (TogetherHostRevisionTracker).
+ */
+export function playbackSample({ snapshot, spotifyRepeat, shuffleEnabled, isPlaying, positionMs }) {
+  const { list, currentIndex } = roomQueueOf(snapshot);
+  const current = list[currentIndex];
+  return {
+    anchorKey: current ? entryIdentityKey(current) : "",
+    isPlaying: isPlaying === true,
+    repeatMode: roomRepeatFromSpotify(spotifyRepeat),
+    shuffleEnabled: shuffleEnabled === true,
+    queueSignature: list.map(entryIdentityKey).join("|"),
+    positionMs: normalizePosition(positionMs),
+  };
+}
+
+/**
+ * JS counterpart of TogetherHostRevisionTracker: bumps only on intent changes
+ * (track/queue/play-state/repeat/shuffle or a seek beyond the jump threshold),
+ * never on ordinary progress heartbeats.
+ */
+export class HostRevisionTracker {
+  constructor(positionJumpThresholdMs = 1500) {
+    this.positionJumpThresholdMs = positionJumpThresholdMs;
+    this.lastSample = null;
+    this.lastSampleAtMs = 0;
+    this.currentRevision = 0;
+  }
+
+  observe(sample, nowMs) {
+    const previous = this.lastSample;
+    let discontinuity = false;
+    if (!previous) {
+      discontinuity = true;
+    } else {
+      const extrapolated =
+        previous.isPlaying && sample.isPlaying
+          ? previous.positionMs + Math.max(0, nowMs - this.lastSampleAtMs)
+          : previous.positionMs;
+      discontinuity =
+        previous.anchorKey !== sample.anchorKey ||
+        previous.isPlaying !== sample.isPlaying ||
+        previous.repeatMode !== sample.repeatMode ||
+        previous.shuffleEnabled !== sample.shuffleEnabled ||
+        previous.queueSignature !== sample.queueSignature ||
+        Math.abs(sample.positionMs - extrapolated) > this.positionJumpThresholdMs;
+    }
+    if (discontinuity) this.currentRevision += 1;
+    this.lastSample = sample;
+    this.lastSampleAtMs = nowMs;
+    return this.currentRevision;
+  }
+
+  reset() {
+    this.lastSample = null;
+    this.lastSampleAtMs = 0;
+    this.currentRevision = 0;
+  }
 }
 
 /** Record which guest triggered the latest change (Android noteRemoteAction). */
@@ -189,9 +281,11 @@ export function buildParticipants(hostId, hostName, guests) {
  * @param {number} args.positionMs
  * @param {number} args.sentAtMs Date.now() — staleness compares are host-vs-host
  * @param {{participantId: string, atMs: number}|null} args.actor
+ * @param {number} [args.revision] host intent revision (protocol v2)
+ * @param {number} [args.sentAtServerMs] relay-server estimate when sampled (protocol v2)
  */
 export function buildRoomState(args) {
-  const { queue, currentIndex } = buildQueue(args.snapshot);
+  const { queue, currentIndex, windowStartIndex } = buildQueue(args.snapshot);
   return {
     sessionId: args.sessionId,
     hostId: args.hostId,
@@ -206,6 +300,9 @@ export function buildRoomState(args) {
     shuffleEnabled: args.shuffleEnabled === true,
     sentAtElapsedRealtimeMs: args.sentAtMs,
     lastActorId: resolveActor(args.actor, args.hostId, args.sentAtMs),
+    revision: Number.isFinite(args.revision) ? Math.max(0, Math.trunc(args.revision)) : 0,
+    sentAtServerMs: Number.isFinite(args.sentAtServerMs) ? Math.max(0, Math.trunc(args.sentAtServerMs)) : 0,
+    windowStartIndex,
   };
 }
 

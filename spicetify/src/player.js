@@ -14,7 +14,31 @@ export function snapshot() {
     isPlaying: isPlaying(),
     progressMs: getProgress(),
     durationMs: getDuration(),
+    isBuffering: isBuffering(),
+    playbackRate: getPlaybackRate(),
   };
+}
+
+/** True while Spotify is filling its buffer (sync corrections pause meanwhile). */
+export function isBuffering() {
+  const data = Spicetify.Player.data;
+  return Boolean(data?.isBuffering ?? data?.buffering ?? false);
+}
+
+/**
+ * Spotify desktop 2.46.7 exposes no verified playback-rate control, so guests
+ * use the seek-only fallback (hard seeks only on large drift).
+ */
+export function supportsSpeed() {
+  return false;
+}
+
+export function getPlaybackRate() {
+  return 1;
+}
+
+export function setSpeed(_rate) {
+  // Seek-only fallback: intentionally a no-op.
 }
 
 // Adapter surface for GuestControl (kept Spicetify-facing in this one module,
