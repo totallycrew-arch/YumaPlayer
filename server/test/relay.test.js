@@ -112,6 +112,37 @@ test('health endpoint reports ok', async () => {
   assert.equal(body.ok, true);
 });
 
+test('CORS preflight and browser-origin REST calls are allowed', async () => {
+  const origin = 'https://xpui.app.spotify.com';
+  const preflight = await fetch(`${baseUrl}/v1/together/sessions`, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: origin,
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'authorization,content-type',
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
+  assert.match(preflight.headers.get('access-control-allow-headers') || '', /Authorization/i);
+  assert.match(preflight.headers.get('access-control-allow-methods') || '', /POST/);
+
+  const created = await fetch(`${baseUrl}/v1/together/sessions`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      Authorization: `Bearer ${TOKEN}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ hostDisplayName: 'Browser Host' }),
+  });
+  assert.equal(created.status, 200);
+  assert.equal(created.headers.get('access-control-allow-origin'), origin);
+  const body = await created.json();
+  assert.equal(typeof body.sessionId, 'string');
+  assert.equal(typeof body.code, 'string');
+});
+
 test('rejects protocol v1 clients with a clear PROTOCOL_MISMATCH error', async () => {
   const created = await createSession();
   const client = await openClient(created.wsUrl);

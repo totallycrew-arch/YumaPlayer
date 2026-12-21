@@ -58,6 +58,23 @@ function isAuthorized(header, queryToken) {
 }
 
 const app = express();
+
+// Browser clients (Spicetify) call the REST API cross-origin and send an
+// Authorization header, so every response needs CORS headers and preflight
+// OPTIONS must succeed before auth is checked. Auth stays token-based: no
+// cookies or ambient credentials are accepted.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+
 app.use(express.json());
 
 const sessions = new Map();
