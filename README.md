@@ -11,6 +11,7 @@
   <p>
     <a href="#-showcase">Showcase</a> •
     <a href="#-features">Features</a> •
+    <a href="#-yuma-music-together-listen-together">Listen Together</a> •
     <a href="#-flavors">Flavors</a> •
     <a href="#-download">Download</a> •
     <a href="#-building-from-source">Build</a> •
@@ -140,6 +141,234 @@ https://github.com/user-attachments/assets/b2ccca2e-7772-45c5-a5e8-ce7be90d10a0
 - 14 home background presets, including pixel snow (default), dot grid, and aurora.
 - Draggable floating navigation dock that hides on scroll, paired with a gesture-driven player sheet, blur overlays, and a quick swipe tutorial.
 - Spoiler particle veil for hiding API keys and tokens on screen, plus dynamic colors pulled from album art.
+
+---
+
+## 🎧 Yuma Music Together (Listen Together)
+
+**Yuma Music Together** is the fork's synced listening mode: one person hosts a
+room and everyone else follows the same queue, track, play/pause state, and
+position in real time. It works **between Android devices** and **between
+YumaPlayer and desktop Spotify** through the Spicetify extension, in either
+direction — Android can host while Spotify joins, or Spotify can host while
+Android joins. The host may also run on a LAN without any server or use a
+self-hosted relay to listen together from anywhere.
+
+Audio never goes through the relay: each device plays its own stream and only
+lightweight JSON room state (`queue`, `currentIndex`, `isPlaying`, `positionMs`,
+participant list, settings) is exchanged.
+
+### ✨ What's included
+
+| Area | Features |
+| --- | --- |
+| **Listening together** | Real-time synced queue, current track, play/pause state, seek position, shuffle, and repeat; Android hosts broadcast every 500 ms and guests smoothly reconcile playback. |
+| **Sessions** | Create a room as **host** or join as **guest**; short session codes and shareable `yuma://` join links; **LAN** sessions work offline on the same Wi-Fi, **Online** sessions work across networks through a relay. |
+| **Host controls** | Choose whether guests can **add songs**, whether guests can **control playback**, and whether new guests **require host approval**; change the live toggles while hosting. |
+| **Moderation** | Approve or reject pending joins, **kick** or **ban** guests, and **transfer host** ownership to another participant. |
+| **Guest controls** | Guests can request play/pause and track skips (when the host allows it), search/request tracks to **Play next** or **Add to queue**, and follow host-driven queue/playback changes; the request/echo guards keep the host and guest from fighting over state. |
+| **Cross-platform** | Android ↔ Android, Android ↔ Spicetify (desktop Spotify), and Spicetify ↔ Spicetify. Track ids are compared canonically (`spotify:<id>`, `spotify:track:<id>`, and bare Spotify ids all match), so platform differences don't break joins, control requests, or queue matching. |
+| **Reliability** | Automatic WebSocket heartbeat/reconnect handling, recoverable reconnect after network drops, terminal handling for kick/ban/decline, and persistent session state while hosting; Android keeps the session alive in the background via the media service. |
+| **Visibility** | Participant roster with roles and connected count, current playback and queue summary, session **activity log**, and in-app/extension toasts for joins, leaves, approvals, and errors. |
+| **Self-hosting** | A small open-source Node.js relay (~300 lines, in-memory, no database) with a required bearer token, REST session create/resolve, WebSocket relay, CORS, and browser `?token=` WebSocket auth. |
+
+### 1) Set up the relay server (for Online sessions)
+
+LAN sessions don't need a server: the hosting device runs the built-in
+`TogetherServer` and shares a link on the local network. To listen together
+across the internet, deploy the relay in [`server/`](server/server.js).
+
+**Requirements:** Node.js 18 or newer, and a publicly reachable HTTP(S)
+endpoint (VPS, home server with a tunnel, Render/Fly.io/Railway, etc.). Use
+HTTPS/WSS on the public internet.
+
+```bash
+cd server
+npm ci
+TOGETHER_BEARER_TOKEN="$(openssl rand -hex 32)" node server.js   # listens on :8080
+```
+
+PowerShell:
+
+```powershell
+cd server
+npm ci
+$env:TOGETHER_BEARER_TOKEN = "$(openssl rand -hex 32)"
+node server.js
+```
+
+**Environment variables**
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `TOGETHER_BEARER_TOKEN` | **Yes** | — | Shared secret checked on every REST call and WebSocket upgrade. The relay refuses to start without it and never logs it. |
+| `PORT` | No | `8080` | HTTP listen port. |
+
+Check it with `curl http://localhost:8080/healthz` (expects
+`{"ok":true,"sessions":0,"uptimeSec":…}`). The relay trusts
+`X-Forwarded-Proto` and `X-Forwarded-Host`, so terminate TLS and forward
+WebSocket upgrades through a reverse proxy. Example nginx block:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_read_timeout 90s;
+}
+```
+
+Caddy, Cloudflare Tunnel, Render, Fly.io, Railway, or Docker
+(`FROM node:20-alpine`, copy `server/`, `npm ci --omit=dev`,
+`CMD ["node","server.js"]`) all work as long as WebSocket upgrades and the
+forwarded headers are preserved. Without `X-Forwarded-Proto: https` the relay
+advertises `ws://`, which browsers block from an HTTPS page.
+
+Relay behavior and limits by design:
+
+- **In-memory only** — sessions live in a `Map`; restarting drops them, and a
+  host disconnect ends the room.
+- **Single instance** — don't run multiple replicas behind a load balancer
+  without sticky sessions.
+- **No persistence/history** — room state is forwarded, never stored, and
+  audio is never seen.
+- **Token is the only gate** — there is no account system or built-in rate
+  limiting, so keep the token long, random, and private.
+- **Endpoints** — `POST /v1/together/sessions` (create),
+  `POST /v1/together/sessions/resolve` (look up by code),
+  `WS /v1/together/ws` (relay channel; accepts `Authorization: Bearer <token>`
+  or `?token=<token>` for browsers).
+
+The same server kit is also published in the
+[`listen-together`](https://github.com/totallycrew-arch/listen-together)
+repository; protocol details and implementation notes are in
+[`server/README.md`](server/README.md) and
+[`docs/development/TOGETHER_SELF_HOSTING.md`](docs/development/TOGETHER_SELF_HOSTING.md).
+
+### 2) Set up YumaPlayer (Android)
+
+Install a fork build from
+[Releases](https://github.com/totallycrew-arch/YumaPlayer/releases) (the fork
+uses a `.fork` application id suffix, so it can coexist with the official
+`re.muwmix.yuma` app).
+
+1. Open **Music Together** from the toolbar overflow menu.
+2. Choose **Online** (or **LAN** for same-network listening).
+3. Tap **Online server** and fill in:
+   - **Server address** — your relay base URL, e.g.
+     `https://together.example.com` (no `/v1` suffix needed; `ws://`/`wss://`
+     pasted values are normalized automatically). Leave blank to fall back to
+     the build's built-in default/discovery.
+   - **Access token** — the exact `TOGETHER_BEARER_TOKEN` value. Leave blank
+     to use the token the build was compiled with.
+4. Set a **Display name** that other participants will see.
+5. **Host a session** — optionally enable *Guests can add songs*, *Guests can
+   control playback*, and *Require approval before guests join* — then tap to
+   start. Share the session **code** or **link** that appears.
+6. **Join a session** — paste the shared link or enter the session code and
+   tap join. If the host requires approval, wait for approval. On LAN, use the
+   shared `yuma://` link on the same network instead of a relay address.
+
+Both the server address and token are stored locally in DataStore
+(`together_online_server_url` / `together_online_token`) and apply to hosting
+and joining. A configuration with neither a user-entered server/token, nor a
+reachable discovery default, nor a compiled-in token fails with a clear setup
+message. For release builds, `TOGETHER_BEARER_TOKEN` can be supplied through
+`local.properties` or CI secrets; **never commit tokens**.
+
+While hosting, keep Yuma open/playing in the background — the Android media
+service maintains the session and keeps broadcasting state. Guests can send
+play/pause and skip requests (if allowed), add tracks to the queue (if
+allowed), and see participants and activity in the room screen.
+
+### 3) Set up the Spicetify extension (desktop Spotify)
+
+The **yuma-together** Spicetify extension adds Music Together to desktop
+Spotify as a guest (join a code and play along) or as a host (use Spotify's
+own queue as the room queue).
+
+**Install from a release**
+
+1. Download `yuma-together.js` from
+   [`listen-together` Releases](https://github.com/totallycrew-arch/listen-together/releases).
+2. Copy it into your Spicetify extensions directory:
+   - Windows: `%APPDATA%\spicetify\Extensions\`
+   - Linux/macOS: `~/.config/spicetify/Extensions/`
+3. Enable it and apply:
+
+   ```bash
+   spicetify config extensions yuma-together.js+
+   spicetify apply
+   ```
+
+`spicetify apply` hot-reloads extensions — no Spotify restart is needed.
+
+**Build from source** (inside `spicetify/`):
+
+| Command | Purpose |
+| --- | --- |
+| `npm install` | Install pinned build dependencies |
+| `npm run build` | Bundle `src/index.js` → `dist/yuma-together.js` |
+| `npm run deploy` | Build and copy into `%APPDATA%\spicetify\Extensions` |
+| `npm run watch` | Rebuild on change |
+| `npm test` | Run protocol, sync, control, host, and wire-conformance tests |
+
+**Configure and use**
+
+1. Open **Profile menu → Music Together…**.
+2. Fill in:
+   - **Relay server URL** — your relay, e.g. `https://together.example.com`.
+     The extension ships with **no default** and never points at anyone's
+     server unless you enter one.
+   - **Bearer token** — the relay's `TOGETHER_BEARER_TOKEN`.
+   - **Display name** — shown to other participants.
+   - **Session code** (to join) and host settings (to host) as needed.
+3. **Join session** — enter the host's session code. Pending approval and
+   kick/decline notices appear as notifications; with host approval required,
+   wait for the host to approve.
+4. **Host session** — choose host settings, then start. The modal reopens onto
+   the hosting panel with the session code, **Copy** button, live toggles for
+   *Guests can control playback* and *Guests can add tracks*, a participant
+   roster with **Approve**/**Decline** and **Kick** actions, and **End
+   session** (which closes the room for everyone).
+
+Host behavior: Spotify's queue (played history + current + next) is broadcast
+every 500 ms with shuffle/repeat/position; guest `control_request` and
+`add_track_request` messages are applied only when the room settings allow
+them. Guest behavior: play/pause and skips are forwarded only with host
+permission (with echo suppression, a pending guard, and auto-advance
+detection so the guest and host don't fight), and track matching uses
+canonical Spotify/YouTube ids plus title/artist/duration verification when
+resolving an Android guest's track. Hosting and joining are exclusive — one
+extension instance is one role at a time. Settings are stored locally through
+`Spicetify.LocalStorage`.
+
+> **Note** — Chromium throttles timers when the Spotify window is hidden, so
+> hosting with Spotify minimised/fully covered slows the 500 ms broadcast.
+> Inbound guest requests are socket-driven and still apply immediately.
+
+### 🔧 Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| *Online server isn't configured yet* | No server address entered, no discovery/default reachable, and no cached value — set the address under **Online server**. |
+| *No access token — add one under "Online server"* | Token field is blank and the build was compiled without `TOGETHER_BEARER_TOKEN`. |
+| `Unauthorized` (401) | Token mismatch between relay and client. |
+| Join fails with a connection error while REST works | Reverse proxy is not forwarding WebSocket upgrades. |
+| Guest connects but stays silent | Proxy advertises `ws://` on an HTTPS page — set `X-Forwarded-Proto: https`. |
+| *Session not found* (404) | Wrong/expired code, or host and guest point at different relays. |
+| Code not found after a while | Relay restarted — sessions are in memory. |
+| Joins then instantly disconnects | Rejected session key, protocol mismatch, or idle timeout under the 25 s heartbeat. |
+| *Guest control is disabled by the host* | Room setting `allowGuestsToControlPlayback` is off. |
+
+**Related docs:** [`server/README.md`](server/README.md),
+[`spicetify/README.md`](spicetify/README.md),
+[`TOGETHER_SELF_HOSTING.md`](docs/development/TOGETHER_SELF_HOSTING.md), and
+[`DESKTOP_LISTEN_ALONG_PLAN.md`](docs/development/DESKTOP_LISTEN_ALONG_PLAN.md).
 
 ---
 
