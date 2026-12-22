@@ -445,6 +445,7 @@ object Updater {
         perPage: Int,
         cachedEtag: String?,
         isCanary: Boolean = false,
+        forceRefresh: Boolean = false,
     ): ReleasesNetworkResult {
         val repo = ReleaseRepo
         val response: HttpResponse =
@@ -452,7 +453,10 @@ object Updater {
                 headers {
                     append("Accept", "application/vnd.github+json")
                     append("User-Agent", "YumaPlayerApp")
-                    if (!cachedEtag.isNullOrBlank()) {
+                    // A manual "check for updates" must bypass GitHub's ETag
+                    // cache: a fresh release can otherwise return 304 for a
+                    // short window and look like "up to date".
+                    if (!forceRefresh && !cachedEtag.isNullOrBlank()) {
                         append("If-None-Match", cachedEtag)
                     }
                 }
@@ -579,10 +583,12 @@ object Updater {
                         perPage = perPage,
                         cachedEtag = cachedEtag,
                         isCanary = true,
+                        forceRefresh = forceRefresh,
                     )
                 }.getOrNull()
 
             if (networkResult == null) {
+                if (forceRefresh) throw IllegalStateException("Unable to reach GitHub for update check")
                 lastCheckTime = now
                 return@runCatching cachedReleases ?: emptyList()
             }
@@ -757,10 +763,12 @@ object Updater {
                     fetchReleasesNetwork(
                         perPage = perPage,
                         cachedEtag = cachedEtag,
+                        forceRefresh = forceRefresh,
                     )
                 }.getOrNull()
 
             if (networkResult == null) {
+                if (forceRefresh) throw IllegalStateException("Unable to reach GitHub for update check")
                 // no-cache-on-failure: preserve previous cache without overwriting stored state
                 lastCheckTime = now
                 return@runCatching cachedReleases ?: emptyList()
