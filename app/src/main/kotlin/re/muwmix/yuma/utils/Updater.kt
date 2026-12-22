@@ -140,6 +140,18 @@ object Updater {
             } else {
                 "$major.$minor.$patch-" + preRelease.joinToString(".") { it.raw }
             }
+
+        /**
+         * Release-family key for RC streams: `1.2.0-RC.4.3` and `1.2.0-RC.4.21`
+         * share the family `1.2.0-RC.4`. The trailing counter is deliberately
+         * dropped — these tags are not strictly monotonic (4.3 shipped after
+         * 4.21), so recency decides within a family.
+         */
+        fun familyKey(): String {
+            val identifiers = preRelease.toMutableList()
+            if (identifiers.lastOrNull() is NumericIdentifier) identifiers.removeAt(identifiers.lastIndex)
+            return "$major.$minor.$patch-" + identifiers.joinToString(".") { it.raw }
+        }
     }
 
     private sealed interface PreReleaseIdentifier : Comparable<PreReleaseIdentifier> {
@@ -284,8 +296,19 @@ object Updater {
         if (parsed.isEmpty()) return target.firstOrNull()
 
         val stable = parsed.filter { it.first.preRelease.isEmpty() }
-        val candidates = stable.ifEmpty { parsed }
-        return candidates.maxWithOrNull(compareBy({ it.first }, { it.second.publishedAt }))?.second
+        if (stable.isEmpty()) {
+            // All candidates are pre-release semvers (e.g. RC.4.3 published
+            // after RC.4.21). Within one release family the newest publication
+            // wins — numeric semver precedence would otherwise pick the older
+            // RC.4.21 and offer it as an "update" over RC.4.4.
+            return parsed
+                .groupBy { it.first.familyKey() }
+                .values
+                .mapNotNull { group -> group.maxWithOrNull(compareBy({ it.second.publishedAt }, { it.first })) }
+                .maxWithOrNull(compareBy({ it.first }, { it.second.publishedAt }))
+                ?.second
+        }
+        return stable.maxWithOrNull(compareBy({ it.first }, { it.second.publishedAt }))?.second
     }
 
     internal fun findLatestCanaryRelease(releases: List<ReleaseInfo>): ReleaseInfo? {
