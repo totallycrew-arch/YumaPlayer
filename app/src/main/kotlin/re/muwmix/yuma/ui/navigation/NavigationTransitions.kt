@@ -23,6 +23,8 @@ internal object NavigationTransitions {
     private const val PopExitFadeMs = 200
     private const val TopLevelFadeInDurationMs = 250
     private const val TopLevelFadeOutDurationMs = 200
+    private const val SettingsFadeOutMs = 100
+    private const val SettingsFadeInMs = 200
 
     private val StackingEasing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
 
@@ -30,6 +32,33 @@ internal object NavigationTransitions {
     private val ImmediateFadeOut = fadeOut(tween(0))
     private val TopLevelFadeIn = fadeIn(tween(TopLevelFadeInDurationMs))
     private val TopLevelFadeOut = fadeOut(tween(TopLevelFadeOutDurationMs))
+
+    private val SettingsFadeThroughEnter: EnterTransition =
+        fadeIn(
+            animationSpec =
+                tween(
+                    durationMillis = SettingsFadeInMs,
+                    delayMillis = SettingsFadeOutMs,
+                    easing = StackingEasing,
+                ),
+        ) + scaleIn(
+            initialScale = 0.96f,
+            animationSpec =
+                tween(
+                    durationMillis = SettingsFadeInMs,
+                    delayMillis = SettingsFadeOutMs,
+                    easing = StackingEasing,
+                ),
+        )
+
+    private val SettingsFadeThroughExit: ExitTransition =
+        fadeOut(
+            animationSpec = tween(durationMillis = SettingsFadeOutMs),
+            targetAlpha = 0f,
+        ) + scaleOut(
+            targetScale = 0.96f,
+            animationSpec = tween(durationMillis = SettingsFadeOutMs),
+        )
 
     private val StackEnter: EnterTransition =
         slideInHorizontally(
@@ -89,13 +118,16 @@ internal object NavigationTransitions {
         disableAnimations: Boolean,
         topLevelScreens: List<String>,
     ): EnterTransition {
+        ContainerTransformRegistry.clearPopping(scope.targetState.id)
         if (disableAnimations) return ImmediateFadeIn
         val initialRoute = scope.initialState.destination.route
         val targetRoute = scope.targetState.destination.route
         return when {
             isTopLevelTransition(initialRoute, targetRoute, topLevelScreens) -> TopLevelFadeIn
-            isArtworkDetailRoute(targetRoute) || isSettingsContainerTransformRoute(targetRoute) ->
-                fadeIn(tween(220, delayMillis = 35))
+            isSettingsContainerTransformRoute(targetRoute) -> SettingsFadeThroughEnter
+            isArtworkDetailRoute(targetRoute) &&
+                hasActiveSourceForEntry(scope.targetState, scope.initialState) ->
+                EnterTransition.None
             else -> StackEnter
         }
     }
@@ -105,16 +137,22 @@ internal object NavigationTransitions {
         disableAnimations: Boolean,
         topLevelScreens: List<String>,
     ): ExitTransition {
+        ContainerTransformRegistry.clearPopping(scope.initialState.id)
+        ContainerTransformRegistry.clearPopping(scope.targetState.id)
         if (disableAnimations) return ImmediateFadeOut
         val initialRoute = scope.initialState.destination.route
         val targetRoute = scope.targetState.destination.route
         return when {
             isTopLevelTransition(initialRoute, targetRoute, topLevelScreens) -> TopLevelFadeOut
-            isArtworkDetailRoute(targetRoute) || isSettingsContainerTransformRoute(targetRoute) ->
+            isSettingsContainerTransformRoute(targetRoute) -> SettingsFadeThroughExit
+            isArtworkDetailRoute(targetRoute) ->
                 scaleOut(
                     ContainerTransformTokens.RecedeSpring,
                     targetScale = ContainerTransformTokens.RecedeScale,
-                ) + fadeOut(tween(300), targetAlpha = 0f)
+                ) + fadeOut(
+                    animationSpec = ContainerTransformTokens.RecedeSpring,
+                    targetAlpha = ContainerTransformTokens.RecedeAlpha,
+                )
             else -> StackExit
         }
     }
@@ -124,25 +162,29 @@ internal object NavigationTransitions {
         disableAnimations: Boolean,
         topLevelScreens: List<String>,
     ): EnterTransition {
+        ContainerTransformRegistry.clearPopping(scope.targetState.id)
         if (disableAnimations) return ImmediateFadeIn
         val initialRoute = scope.initialState.destination.route
         val targetRoute = scope.targetState.destination.route
         return when {
             isTopLevelTransition(initialRoute, targetRoute, topLevelScreens) -> TopLevelFadeIn
-            isArtworkDetailRoute(initialRoute) || isSettingsContainerTransformRoute(initialRoute) -> {
+            isSettingsContainerTransformRoute(initialRoute) -> SettingsFadeThroughEnter
+            isArtworkDetailRoute(initialRoute) -> {
                 val returnScale =
                     scaleIn(
                         ContainerTransformTokens.ReturnSpec,
                         initialScale = ContainerTransformTokens.RecedeScale,
                     )
-                if (containerTransformKeyForEntry(scope.initialState) != null) {
-                    returnScale
-                } else {
-                    returnScale + fadeIn(
-                        tween(ContainerTransformTokens.CloseMillis, easing = LinearEasing),
-                        initialAlpha = 0f,
-                    )
-                }
+                val initialAlpha =
+                    if (hasConfirmedSharedPair(scope.initialState, scope.targetState)) {
+                        ContainerTransformTokens.RecedeAlpha
+                    } else {
+                        0f
+                    }
+                returnScale + fadeIn(
+                    animationSpec = ContainerTransformTokens.ReturnSpec,
+                    initialAlpha = initialAlpha,
+                )
             }
             else -> StackPopEnter
         }
@@ -153,16 +195,25 @@ internal object NavigationTransitions {
         disableAnimations: Boolean,
         topLevelScreens: List<String>,
     ): ExitTransition {
+        ContainerTransformRegistry.markPopping(scope.initialState.id)
         if (disableAnimations) return ImmediateFadeOut
         val initialRoute = scope.initialState.destination.route
         val targetRoute = scope.targetState.destination.route
         return when {
             isTopLevelTransition(initialRoute, targetRoute, topLevelScreens) -> TopLevelFadeOut
-            isArtworkDetailRoute(initialRoute) || isSettingsContainerTransformRoute(initialRoute) ->
-                if (containerTransformKeyForEntry(scope.initialState) != null) {
+            isSettingsContainerTransformRoute(initialRoute) -> SettingsFadeThroughExit
+            isArtworkDetailRoute(initialRoute) ->
+                if (hasConfirmedSharedPair(scope.initialState, scope.targetState)) {
                     ExitTransition.None
                 } else {
-                    fadeOut(tween(220))
+                    scaleOut(
+                        animationSpec =
+                            tween(
+                                durationMillis = 260,
+                                easing = ContainerTransformTokens.CloseEasing,
+                            ),
+                        targetScale = ContainerTransformTokens.RecedeScale,
+                    ) + fadeOut(tween(200))
                 }
             else -> StackPopExit
         }

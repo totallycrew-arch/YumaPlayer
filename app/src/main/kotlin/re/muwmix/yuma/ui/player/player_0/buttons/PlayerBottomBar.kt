@@ -16,8 +16,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,12 +29,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import re.muwmix.yuma.R
 import re.muwmix.yuma.constants.AutoPlayVideoModeKey
 import re.muwmix.yuma.constants.YouTubeVideoEnabledKey
 import re.muwmix.yuma.playback.video.YouTubeVideoModeState
+import re.muwmix.yuma.ui.main.LocalSnackbarHostState
 import re.muwmix.yuma.ui.player.player_0.LocalCanvasPlaybackController
 import re.muwmix.yuma.ui.player.video.LocalResolvedTrackVideo
+import re.muwmix.yuma.ui.scaffold.YumaSnackbarVisuals
 import re.muwmix.yuma.ui.state.PlayerUiState
 import re.muwmix.yuma.ui.theme.yumaClickable
 import re.muwmix.yuma.utils.rememberPreference
@@ -67,6 +72,11 @@ fun PlayerBottomBar(
     val isTrackVideoEnabled = youtubeVideoEnabled &&
         YouTubeVideoModeState.isVideoEnabledForTrack(state.trackUrl, autoPlayVideoMode)
     val isVideoModeActive = isTrackVideoEnabled && resolvedVideo?.hasCandidate == true
+    val hasVideoAvailable = resolvedVideo?.hasCandidate == true ||
+        YouTubeVideoModeState.isOmvAvailable(state.trackUrl)
+    val snackbarHostState = LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    val noVideoMessage = stringResource(R.string.video_mode_no_video)
 
     val modeLabelRes = when {
         isVideoModeActive -> R.string.video_mode
@@ -95,7 +105,20 @@ fun PlayerBottomBar(
                 isVideoModeOn = isVideoModeActive,
                 enabled = enabled && youtubeVideoEnabled,
                 onClick = {
-                    YouTubeVideoModeState.toggleTrackVideo(state.trackUrl, autoPlayVideoMode)
+                    if (!isVideoModeActive && !hasVideoAvailable) {
+                        scope.launch {
+                            snackbarHostState?.currentSnackbarData?.dismiss()
+                            snackbarHostState?.showSnackbar(
+                                YumaSnackbarVisuals(
+                                    message = noVideoMessage,
+                                    duration = SnackbarDuration.Short,
+                                    iconRes = R.drawable.close,
+                                ),
+                            )
+                        }
+                    } else {
+                        YouTubeVideoModeState.toggleTrackVideo(state.trackUrl, autoPlayVideoMode)
+                    }
                 },
             )
         }

@@ -37,9 +37,11 @@ import re.muwmix.yuma.playback.queues.EmptyQueue
 import re.muwmix.yuma.playback.queues.Queue
 import re.muwmix.yuma.playback.queues.YouTubeQueue
 import re.muwmix.yuma.playback.queues.filterBlockedArtists
+import re.muwmix.yuma.playback.queues.filterDisliked
 import re.muwmix.yuma.spotify.SpotifyPageTargets
 import re.muwmix.yuma.spotify.SpotifyPlaceholders
 import moe.rukamori.archivetune.together.TogetherSessionState
+import re.muwmix.yuma.utils.DislikeStore
 import re.muwmix.yuma.utils.get
 import re.muwmix.yuma.utils.isLocalMediaId
 import timber.log.Timber
@@ -54,6 +56,7 @@ internal class QueueAutomixController(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val loadAiContentFilterPolicy: LoadAiContentFilterPolicyUseCase? = null,
     private val filterAiContent: FilterAiContentUseCase? = null,
+    private val dislikeStore: DislikeStore? = null,
 ) {
     constructor(
         scope: CoroutineScope,
@@ -63,7 +66,8 @@ internal class QueueAutomixController(
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         loadAiContentFilterPolicy: LoadAiContentFilterPolicyUseCase? = null,
         filterAiContent: FilterAiContentUseCase? = null,
-    ) : this(scope, delegate, dataStore, database, ioDispatcher, loadAiContentFilterPolicy, filterAiContent)
+        dislikeStore: DislikeStore? = null,
+    ) : this(scope, delegate, dataStore, database, ioDispatcher, loadAiContentFilterPolicy, filterAiContent, dislikeStore)
 
     interface Delegate : ReadOnlyTimelineDelegate {
         var currentQueue: Queue
@@ -176,11 +180,13 @@ internal class QueueAutomixController(
                 }
             val initialStatus =
                 withContext(ioDispatcher) {
+                    val dislikedIds = dislikeStore?.loadExpandedDislikedIds(database).orEmpty()
                     radioQueue
                         .getInitialStatus()
                         .filterExplicit(hideExplicit)
                         .filterVideo(hideVideo)
                         .filterBlockedArtists(blockedIds, blockedNames)
+                        .filterDisliked(dislikedIds)
                         .let { status ->
                             if (aiPolicy != null && filterAiContent != null) {
                                 status.filterAiContent { metadata -> filterAiContent.matchesMediaMetadata(metadata, aiPolicy) }
@@ -260,9 +266,6 @@ internal class QueueAutomixController(
             if (!activeQueue.isFullyLoaded || activeQueue.isLoadFailed || activeQueue.isContextLoading || activeQueue.hasPendingContextItems || activeQueue.hasNextPage()) {
                 return
             }
-            if (delegate.getPlaybackState() != Player.STATE_ENDED) {
-                return
-            }
         }
         val currentMeta = delegate.getCurrentMetadata() ?: return
         if (delegate.isCurrentPlaybackItemLocal(currentMeta)) return
@@ -302,11 +305,13 @@ internal class QueueAutomixController(
                         }
                     val status =
                         withContext(ioDispatcher) {
+                            val dislikedIds = dislikeStore?.loadExpandedDislikedIds(database).orEmpty()
                             radioQueue
                                 .getInitialStatus()
                                 .filterExplicit(hideExplicit)
                                 .filterVideo(hideVideo)
                                 .filterBlockedArtists(blockedIds, blockedNames)
+                                .filterDisliked(dislikedIds)
                                 .let { loadedStatus ->
                                     if (aiPolicy != null && filterAiContent != null) {
                                         loadedStatus.filterAiContent { metadata ->
@@ -322,9 +327,6 @@ internal class QueueAutomixController(
                     if (currentActive !== targetQueue) return@launch
                     if (currentActive.isContextQueue) {
                         if (!currentActive.isFullyLoaded || currentActive.isLoadFailed || currentActive.isContextLoading || currentActive.hasPendingContextItems || currentActive.hasNextPage()) {
-                            return@launch
-                        }
-                        if (delegate.getPlaybackState() != Player.STATE_ENDED) {
                             return@launch
                         }
                     }

@@ -103,8 +103,9 @@ class TogetherGuestEchoRegressionTest {
                 every { delegate.suppressAutoPlayback } returns false
                 every { delegate.isInitializingQueue } returns false
                 every { delegate.dataStore } returns mockk<DataStore<Preferences>>(relaxed = true)
-                every { delegate.isDisliked(any()) } returns false
-                every { delegate.isArtistMarkedAsAi(any()) } returns false
+                every { delegate.isDisliked(any<String>()) } returns false
+                every { delegate.isDisliked(any<MediaItem>()) } returns false
+                every { delegate.isArtistMarkedAsAi(any<MediaItem>()) } returns false
                 every { delegate.togetherSessionState } returns sessionState
                 every { delegate.isTogetherApplyingRemote() } returns false
                 every { delegate.togetherSuppressEchoUntilElapsedMs } returns 0L

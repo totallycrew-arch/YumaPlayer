@@ -20,9 +20,14 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,6 +53,10 @@ import re.muwmix.yuma.constants.CropThumbnailToSquareKey
 import re.muwmix.yuma.constants.DisableBlurKey
 import re.muwmix.yuma.constants.HomeBackgroundStyle
 import re.muwmix.yuma.constants.SearchSource
+import re.muwmix.yuma.constants.SplashParticleTierCeilingKey
+import re.muwmix.yuma.constants.SplashParticleTierKey
+import re.muwmix.yuma.constants.SplashShapePreference
+import re.muwmix.yuma.constants.SplashShapePreferenceKey
 import re.muwmix.yuma.constants.SwipeToSongKey
 import re.muwmix.yuma.constants.TransitionBlurKey
 import re.muwmix.yuma.constants.UpdateChannel
@@ -69,10 +78,14 @@ import re.muwmix.yuma.ui.component.glass.LocalGlassConfig
 import re.muwmix.yuma.ui.component.glass.LocalGlassState
 import re.muwmix.yuma.ui.component.sheet.yumaSheetBackdropRecession
 import re.muwmix.yuma.ui.settings.SettingsDimensions
+import re.muwmix.yuma.utils.rememberEnumPreference
 import re.muwmix.yuma.utils.rememberPreference
 import re.muwmix.yuma.ui.component.shimmer.ShimmerTheme
-import re.muwmix.yuma.ui.component.splash.SplashConfig
+import re.muwmix.yuma.ui.component.splash.ParticleEngine
+import re.muwmix.yuma.ui.component.splash.ParticleTier
 import re.muwmix.yuma.ui.component.splash.SplashOverlay
+import re.muwmix.yuma.ui.component.splash.SplashRevealRiseDp
+import re.muwmix.yuma.ui.component.splash.particleRipples
 import re.muwmix.yuma.ui.haptics.LocalYumaHaptics
 import re.muwmix.yuma.ui.main.LocalCropThumbnailToSquare
 import re.muwmix.yuma.ui.main.LocalDatabase
@@ -82,6 +95,7 @@ import re.muwmix.yuma.ui.main.LocalPureBlack
 import re.muwmix.yuma.ui.main.LocalSnackbarHostState
 import re.muwmix.yuma.ui.main.LocalSwipeToSong
 import re.muwmix.yuma.ui.main.LocalSyncUtils
+import re.muwmix.yuma.ui.navigation.isArtworkDetailRoute
 import re.muwmix.yuma.ui.player.host.PlayerOverlayHost
 import re.muwmix.yuma.ui.player.video.LocalResolvedTrackVideo
 import re.muwmix.yuma.ui.player.video.VideoModeOverlay
@@ -144,8 +158,60 @@ fun ScaffoldShell(
     onHandleIntent: (Intent?, NavHostController) -> Unit,
 ) {
     val rootBackgroundColor = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface
+    val isParticlesBg = homeBackgroundStyle == HomeBackgroundStyle.PARTICLES
+    var savedParticleTier by rememberEnumPreference(SplashParticleTierKey, defaultValue = ParticleTier.MEDIUM)
+    var savedParticleCeiling by rememberEnumPreference(SplashParticleTierCeilingKey, defaultValue = ParticleTier.HIGH)
+    val sharedParticleEngine = remember(isParticlesBg) {
+        if (isParticlesBg) {
+            ParticleEngine(
+                initialTier = savedParticleTier,
+                savedCeiling = savedParticleCeiling,
+                onSaveTier = { tier, ceiling ->
+                    savedParticleTier = tier
+                    if (ceiling != null) savedParticleCeiling = ceiling
+                },
+                includeFloaters = true,
+            )
+        } else {
+            null
+        }
+    }
+    val shouldPlayParticlesIntro = remember(isParticlesBg) {
+        isParticlesBg && splashEnabled && !splashDone
+    }
+    var previousSplashEnabled by remember { mutableStateOf(splashEnabled) }
+    val splashShapePreference by rememberEnumPreference(
+        SplashShapePreferenceKey,
+        defaultValue = SplashShapePreference.LOGO,
+    )
+    var previousSplashShape by remember { mutableStateOf(splashShapePreference) }
+    var previewReplayTrigger by remember { mutableIntStateOf(0) }
+    var showPreviewOverlay by remember { mutableStateOf(false) }
+    LaunchedEffect(splashEnabled) {
+        if (splashEnabled && !previousSplashEnabled) {
+            previewReplayTrigger++
+            if (homeBackgroundStyle != HomeBackgroundStyle.PARTICLES) {
+                showPreviewOverlay = true
+            }
+        }
+        previousSplashEnabled = splashEnabled
+    }
+    LaunchedEffect(splashShapePreference) {
+        if (splashShapePreference != previousSplashShape) {
+            previousSplashShape = splashShapePreference
+            if (splashEnabled) {
+                previewReplayTrigger++
+                if (homeBackgroundStyle != HomeBackgroundStyle.PARTICLES) {
+                    showPreviewOverlay = true
+                }
+            }
+        }
+    }
     BoxWithConstraints(
-        modifier = Modifier.fillMaxSize().background(rootBackgroundColor),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(rootBackgroundColor)
+            .let { if (sharedParticleEngine != null) it.particleRipples(sharedParticleEngine) else it },
     ) {
         val appState = rememberScaffoldAppState(
             activity = activity,
@@ -223,17 +289,40 @@ fun ScaffoldShell(
             LocalAppContentObscured provides isAppContentObscuredState,
             LocalPlayerBackdropAlpha provides homeBackdropAlphaProvider,
         ) {
-            ScreenBackground(
-                isVisible = LocalGlobalVisibility.current && contentVisible && !LocalAppContentObscured.current.value,
-                modifier = Modifier.fillMaxSize(),
-            )
+            val currentRoute = appState.navBackStackEntry?.destination?.route
+            val isOpaqueDetailRoute = isArtworkDetailRoute(currentRoute) ||
+                currentRoute == "spotify_liked_songs" ||
+                currentRoute?.startsWith("year_in_music") == true
+            val isBgVisible = LocalGlobalVisibility.current &&
+                contentVisible &&
+                !LocalAppContentObscured.current.value &&
+                !isOpaqueDetailRoute
+            if (sharedParticleEngine != null) {
+                SplashOverlay(
+                    isDark = useDarkTheme,
+                    onBurstStart = onBurstStart,
+                    onPrewarmStart = onPrewarmStart,
+                    onDismiss = onSplashDismiss,
+                    persistAsBackground = true,
+                    externalEngine = sharedParticleEngine,
+                    playIntro = shouldPlayParticlesIntro,
+                    isBackgroundVisible = isBgVisible,
+                    backgroundBrightness = homeBackgroundBrightness,
+                    replayTrigger = previewReplayTrigger,
+                )
+            } else {
+                ScreenBackground(
+                    isVisible = isBgVisible,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             if (contentMounted || !splashEnabled) {
                 Row(
                     modifier = Modifier
                         .graphicsLayer {
                             val alphaValue = contentAlpha()
                             alpha = alphaValue
-                            translationY = (1f - alphaValue) * SplashConfig.Reveal.RISE_DP.dp.toPx()
+                            translationY = (1f - alphaValue) * SplashRevealRiseDp.dp.toPx()
                             compositingStrategy = CompositingStrategy.ModulateAlpha
                         }
                         .pointerInput(contentVisible) {
@@ -388,13 +477,20 @@ fun ScaffoldShell(
                     }
                 }
             }
-            if (splashEnabled) {
-                SplashOverlay(
-                    isDark = useDarkTheme,
-                    onBurstStart = onBurstStart,
-                    onPrewarmStart = onPrewarmStart,
-                    onDismiss = onSplashDismiss,
-                )
+            if (sharedParticleEngine == null && splashEnabled && (!splashDone || showPreviewOverlay)) {
+                key(previewReplayTrigger) {
+                    SplashOverlay(
+                        isDark = useDarkTheme,
+                        onBurstStart = onBurstStart,
+                        onPrewarmStart = onPrewarmStart,
+                        onDismiss = {
+                            showPreviewOverlay = false
+                            if (!splashDone) onSplashDismiss()
+                        },
+                        persistAsBackground = false,
+                        includeFloaters = false,
+                    )
+                }
             }
         }
     }

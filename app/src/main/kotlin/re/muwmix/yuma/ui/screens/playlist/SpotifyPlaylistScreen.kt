@@ -102,6 +102,7 @@ import re.muwmix.yuma.ui.scaffold.rememberHeaderScrollProgress
 import re.muwmix.yuma.ui.menu.PlaylistCopyDialog
 import re.muwmix.yuma.ui.screens.playlist.spotify.SpotifyPlaylistHeader
 import re.muwmix.yuma.ui.screens.playlist.spotify.spotifyPlaylistTrackRows
+import re.muwmix.yuma.ui.theme.LocalAccentFontFamily
 import re.muwmix.yuma.ui.utils.backToMain
 import re.muwmix.yuma.ui.utils.resize
 import re.muwmix.yuma.utils.rememberPreference
@@ -250,7 +251,7 @@ fun SpotifyPlaylistScreen(
         shuffled: Boolean = false,
     ) {
         val currentPlaylist = playlist ?: return
-        val queueTracks = if (shuffled) tracks.shuffled() else tracks
+        val queueTracks = if (shuffled) displayedTracks.shuffled() else displayedTracks
         if (queueTracks.isEmpty()) return
         val startId = queueTracks[startIndex.coerceIn(queueTracks.indices)].toPlaceholderId() ?: return
         val items = queueTracks.mapNotNull { it.toPlaceholderMetadata() }
@@ -363,7 +364,7 @@ fun SpotifyPlaylistScreen(
                                     R.string.ai_model_no_results
                                 },
                             ),
-                        mood = YumaMood.Shrug,
+                        mood = if (query.text.isBlank()) YumaMood.Oops else YumaMood.Search,
                     )
                 }
             }
@@ -400,7 +401,7 @@ fun SpotifyPlaylistScreen(
                             navController = navController,
                             onPlay = {
                                 val startIndex =
-                                    tracks
+                                    displayedTracks
                                         .indexOfFirst { item -> item.id == track.id }
                                         .takeIf { itemIndex -> itemIndex >= 0 }
                                         ?: 0
@@ -445,7 +446,7 @@ fun SpotifyPlaylistScreen(
                         playerConnection?.player?.togglePlayPause()
                     } else {
                         val startIndex =
-                            tracks
+                            displayedTracks
                                 .indexOfFirst { item -> item.id == track.id }
                                 .takeIf { itemIndex -> itemIndex >= 0 }
                                 ?: index
@@ -485,6 +486,7 @@ fun SpotifyPlaylistScreen(
                     Text(
                         text = pluralStringResource(R.plurals.n_song, selectedCount, selectedCount),
                         style = MaterialTheme.typography.titleLarge,
+                        fontFamily = LocalAccentFontFamily.current,
                     )
                 } else if (isSearching) {
                     TextField(

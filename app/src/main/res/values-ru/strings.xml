@@ -39,6 +39,7 @@
     <string name="search">Поиск</string>
     <string name="search_yt_music">Поиск на YouTube Music…</string>
     <string name="search_library">Поиск в библиотеке…</string>
+    <string name="search_suggested_songs">Рекомендованные треки</string>
     <string name="filter_library">Библиотека</string>
     <string name="filter_liked">Понравившиеся</string>
     <string name="filter_downloaded">Скачанные</string>
@@ -739,6 +740,7 @@
     <string name="splash_shape_preference_desc">Выбор формы созвездия при запуске</string>
     <string name="splash_shape_logo">Логотип</string>
     <string name="splash_shape_bolt">Молния</string>
+    <string name="splash_shape_ring">Круг</string>
     <string name="splash_shape_random">Чередовать</string>
     <string name="blur_intensity">Сила размытия</string>
     <string name="blur_intensity_value">%1$d dp</string>
@@ -1006,6 +1008,8 @@
     <string name="font_preference_desc">Выберите источник шрифта приложения</string>
     <string name="custom_order">Свой порядок</string>
     <string name="enable_lossless">Включить Lossless</string>
+    <string name="lossless_only_mode">Только FLAC</string>
+    <string name="lossless_only_mode_desc">Не переключаться на сжатый звук, если FLAC недоступен</string>
     <string name="onboarding_community_title">Оставайтесь на связи</string>
     <string name="download_complete">Загрузка завершена</string>
     <string name="local_files">Локальные файлы</string>
@@ -1042,6 +1046,11 @@
     <string name="your_collection">Ваша коллекция</string>
     <string name="tap_to_cancel">Нажмите, чтобы отменить</string>
     <string name="spotify_new_releases">Новые релизы</string>
+    <string name="spotify_dynamic_mix">Подобрано для вас</string>
+    <string name="spotify_time_morning">Утренний микс</string>
+    <string name="spotify_time_day">Дневной микс</string>
+    <string name="spotify_time_evening">Вечерний микс</string>
+    <string name="spotify_time_night">Ночной микс</string>
     <string name="discord_login_description">Подключите Discord через OAuth, чтобы Yuma мог публиковать Rich Presence.</string>
     <string name="player_settings">Настройки плеера</string>
     <string name="app_icon_change_failed">Не удалось сменить значок приложения</string>
@@ -1241,6 +1250,8 @@
     <string name="player_background_style_v8_v9_desc">Недоступно для стилей плеера V8 и V9</string>
     <string name="codec_info">Сведения о кодеке</string>
     <string name="translate_lyrics_desc">Перевести кешированный текст через ИИ или переводчик</string>
+    <string name="auto_translate_lyrics">Автоперевод текста</string>
+    <string name="auto_translate_lyrics_desc">Автоматически переводить текст при запуске трека</string>
     <string name="ambient_glow_desc">Мягкое неоновое свечение вокруг карточки плеера</string>
     <string name="collapse_player">Свернуть плеер</string>
     <string name="account_integrations_summary">Discord, Last.fm, Libre.fm, ListenBrainz</string>
@@ -2020,4 +2031,5 @@
     <string name="hero_label_yearly_rewrap">Итоги года</string>
     <string name="hero_action_open_recap">Открыть итоги</string>
     <string name="hero_action_view">Открыть</string>
+    <string name="video_mode_no_video">Для этого трека нет видео</string>
 </resources>

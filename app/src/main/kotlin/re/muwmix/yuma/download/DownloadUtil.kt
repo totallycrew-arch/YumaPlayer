@@ -59,6 +59,7 @@ import re.muwmix.yuma.constants.AudioQuality
 import re.muwmix.yuma.constants.AudioQualityKey
 import re.muwmix.yuma.constants.FlacDownloadQualityKey
 import re.muwmix.yuma.constants.FlacQuality
+import re.muwmix.yuma.constants.LosslessOnlyModeKey
 import re.muwmix.yuma.constants.PlaybackSource
 import re.muwmix.yuma.playback.engine.playerCacheEvictionKeys
 import re.muwmix.yuma.playback.engine.validateLegacyCacheKey
@@ -123,7 +124,7 @@ class DownloadUtil
         val databaseProvider: DatabaseProvider,
         @DownloadCache val downloadCache: Cache,
         @PlayerCache val playerCache: Cache,
-        private val losslessStreamResolver: LosslessStreamResolver,
+        private val losslessStreamResolver: dagger.Lazy<LosslessStreamResolver>,
     ) {
         private val connectivityManager = context.getSystemService<ConnectivityManager>()!!
         private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -240,6 +241,9 @@ class DownloadUtil
                     lastResolveFailures.remove(mediaId)
                     Timber.tag(TAG).i("Resolved FLAC download for %s via %s", mediaId, flacStream.origin)
                     return dataSpec.withUri(flacStream.url.toUri())
+                }
+                if (context.dataStore.getAsync(LosslessOnlyModeKey, false)) {
+                    throw IOException("Lossless stream unavailable (FLAC-only mode)")
                 }
             }
             val lowDataModeActive = context.isLowDataModeActive()
@@ -774,7 +778,7 @@ class DownloadUtil
                     .getAsync(FlacDownloadQualityKey, FlacQuality.HI_RES.name)
                     .toEnum(FlacQuality.HI_RES)
             return runCatching {
-                losslessStreamResolver.resolve(song, quality)
+                losslessStreamResolver.get().resolve(song, quality)
             }.onFailure {
                 Timber.tag(TAG).w(it, "FLAC download resolution failed for %s; falling back to YT", mediaId)
             }.getOrNull()

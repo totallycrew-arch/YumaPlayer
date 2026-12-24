@@ -36,10 +36,13 @@ val MarqueeEnabledKey = booleanPreferencesKey("marqueeEnabled")
 val ScrollCurveEnabledKey = booleanPreferencesKey("scrollCurveEnabled")
 val SplashOverlayEnabledKey = booleanPreferencesKey("splashOverlayEnabled")
 val SplashShapePreferenceKey = stringPreferencesKey("splashShapePreference")
+val SplashParticleTierKey = stringPreferencesKey("splashParticleTier")
+val SplashParticleTierCeilingKey = stringPreferencesKey("splashParticleTierCeiling")
 
 enum class SplashShapePreference {
     LOGO,
     BOLT,
+    RING,
     RANDOM,
 }
 val ForceHighRefreshRateKey = booleanPreferencesKey("forceHighRefreshRate")
@@ -789,6 +792,7 @@ val LyricsRomanizeChineseKey = booleanPreferencesKey("lyricsRomanizeChinese")
 val LyricsRomanizeHindiKey = booleanPreferencesKey("lyricsRomanizeHindi")
 val LyricsRomanizeOtherLanguagesKey = booleanPreferencesKey("lyricsRomanizeOtherLanguages")
 val TranslateLyricsKey = booleanPreferencesKey("translateLyrics")
+val AutoTranslateLyricsKey = booleanPreferencesKey("autoTranslateLyrics")
 
 // Queue lyrics pre-load settings
 val PreloadQueueLyricsEnabledKey = booleanPreferencesKey("preload_queue_lyrics_enabled")
@@ -856,6 +860,7 @@ val SpotifySyncLikesKey = booleanPreferencesKey("spotify_sync_likes")
 val DeletedSpotifyCopyIdsKey = stringSetPreferencesKey("deleted_spotify_copy_ids")
 val HideYtmLikedSongsKey = booleanPreferencesKey("hide_ytm_liked_songs")
 val EnableLosslessKey = booleanPreferencesKey("enable_lossless")
+val LosslessOnlyModeKey = booleanPreferencesKey("losslessOnlyMode")
 val EnableMonochromeKey = booleanPreferencesKey("enable_monochrome")
 val EnableQobuzKey = booleanPreferencesKey("enable_qobuz")
 val MonochromeServersKey = stringPreferencesKey("monochrome_servers")

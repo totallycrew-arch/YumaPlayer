@@ -6,11 +6,7 @@
 
 package re.muwmix.yuma.ui.screens.browse
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -22,7 +18,6 @@ import re.muwmix.yuma.ui.component.YumaButton
 import re.muwmix.yuma.ui.component.YumaButtonVariant
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
@@ -32,9 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,6 +36,7 @@ import re.muwmix.yuma.LocalPlayerAwareWindowInsets
 import re.muwmix.yuma.ui.main.LocalPlayerConnection
 import re.muwmix.yuma.R
 import re.muwmix.yuma.constants.GridThumbnailHeight
+import re.muwmix.yuma.constants.HomeShelfThumbnailCornerRadius
 import re.muwmix.yuma.innertube.models.AlbumItem
 import re.muwmix.yuma.innertube.models.ArtistItem
 import re.muwmix.yuma.innertube.models.PlaylistItem
@@ -57,12 +51,12 @@ import re.muwmix.yuma.ui.component.shimmer.ShimmerHost
 import re.muwmix.yuma.ui.menu.YouTubeAlbumMenu
 import re.muwmix.yuma.ui.menu.YouTubeArtistMenu
 import re.muwmix.yuma.ui.menu.YouTubePlaylistMenu
-import re.muwmix.yuma.ui.settings.SettingsDimensions
+import re.muwmix.yuma.ui.theme.yumaCombinedClickable
 import re.muwmix.yuma.ui.utils.backToMain
 import re.muwmix.yuma.ui.screens.browse.BrowseViewModel
 import re.muwmix.yuma.ui.screens.browse.YouTubeBrowseUiState
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowseScreen(
     navController: NavController,
@@ -101,6 +95,7 @@ fun BrowseScreen(
                             item = item,
                             isPlaying = isPlaying,
                             fillMaxWidth = true,
+                            thumbnailCornerRadius = HomeShelfThumbnailCornerRadius,
                             coroutineScope = coroutineScope,
                             modifier = Modifier
                                 .containerTransformSource(
@@ -113,7 +108,8 @@ fun BrowseScreen(
                                         },
                                     coverUrl = item.thumbnail,
                                 )
-                                .combinedClickable(
+                                .yumaCombinedClickable(
+                                pressedScale = 0.96f,
                                 onClick = {
                                     when (item) {
                                         is AlbumItem -> navController.navigate("album/${item.id}")
@@ -156,7 +152,7 @@ fun BrowseScreen(
             ) {
                 YumaEmptyState(
                     title = stringResource(R.string.no_results_found),
-                    mood = YumaMood.Shrug,
+                    mood = YumaMood.Oops,
                     action = {
                         YumaButton(
                             onClick = viewModel::retry,
@@ -167,30 +163,24 @@ fun BrowseScreen(
                     },
                 )
             }
-            is YouTubeBrowseUiState.Error -> Column(
+            is YouTubeBrowseUiState.Error -> Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(LocalPlayerAwareWindowInsets.current.asPaddingValues())
-                    .padding(
-                        horizontal = SettingsDimensions.ScreenHorizontalPadding,
-                        vertical = SettingsDimensions.ScreenBottomPadding,
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                    .padding(LocalPlayerAwareWindowInsets.current.asPaddingValues()),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(state.messageResId),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
+                YumaEmptyState(
+                    title = stringResource(state.messageResId),
+                    mood = YumaMood.Oops,
+                    action = {
+                        YumaButton(
+                            onClick = viewModel::retry,
+                            variant = YumaButtonVariant.Primary,
+                        ) {
+                            Text(stringResource(R.string.retry))
+                        }
+                    },
                 )
-                Spacer(Modifier.height(SettingsDimensions.SectionSpacing))
-                YumaButton(
-                    onClick = viewModel::retry,
-                    variant = YumaButtonVariant.Primary,
-                ) {
-                    Text(stringResource(R.string.retry))
-                }
             }
         }
 

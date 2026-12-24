@@ -24,8 +24,6 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -87,6 +85,8 @@ internal object ContainerTransformTokens {
     val ReturnSpec = tween<Float>(CloseMillis, easing = CloseEasing)
     const val RecedeScale = 0.92f
     const val RecedeAlpha = 0.45f
+    const val SourceFadeEndRemaining = 0.17f
+    const val SourceFadeStartRemaining = 0.04f
     val MaxTransitionBlurRadius = 14.dp
     const val MaxTransitionBlurPx = 48f
 }
@@ -114,8 +114,20 @@ internal object ContainerTransformRegistry {
     val hosts = mutableMapOf<String, MutableList<String>>()
     val scopedOwners = mutableMapOf<String, MutableList<TransformOwner>>()
     val claimed = mutableStateMapOf<String, TransformOwner>()
+    val activeSourceHosts = mutableMapOf<String, String>()
+    private val poppingEntryIds = mutableSetOf<String>()
     var targetWidth: Float = 0f
     var targetHeight: Float = 0f
+
+    fun markPopping(entryId: String) {
+        if (entryId.isNotEmpty()) poppingEntryIds += entryId
+    }
+
+    fun clearPopping(entryId: String) {
+        poppingEntryIds.remove(entryId)
+    }
+
+    fun isPopping(entryId: String): Boolean = entryId in poppingEntryIds
 }
 
 @Composable
@@ -325,17 +337,50 @@ fun Modifier.containerTransformSource(
 
     return with(sharedTransitionScope) {
         val sharedState = rememberSharedContentState(key = scoped)
+        val sourceProgress =
+            animatedContentScope.transition.animateFloat(
+                transitionSpec = {
+                    if (targetState == EnterExitState.Visible) {
+                        tween(
+                            durationMillis = ContainerTransformTokens.CloseMillis,
+                            easing = ContainerTransformTokens.CloseEasing,
+                        )
+                    } else {
+                        tween(
+                            durationMillis = ContainerTransformTokens.OpenMillis,
+                            easing = ContainerTransformTokens.OpenEasing,
+                        )
+                    }
+                },
+                label = "ContainerSourceProgress",
+            ) { state ->
+                if (state == EnterExitState.Visible) 0f else 1f
+            }
         this@containerTransformSource
             .then(claimModifier)
             .sharedBounds(
                 sharedContentState = sharedState,
                 animatedVisibilityScope = animatedContentScope,
-                enter = fadeIn(tween(220, delayMillis = 100)),
-                exit = fadeOut(tween(220, delayMillis = 40)),
+                enter = EnterTransition.None,
+                exit = ExitTransition.None,
                 boundsTransform = ContainerBoundsTransform,
                 resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillBounds),
+                zIndexInOverlay = 2f,
                 clipInOverlayDuringTransition = clip,
             )
+            .graphicsLayer {
+                alpha =
+                    if (sharedTransitionScope.isTransitionActive && sharedState.isMatchFound) {
+                        val remaining = sourceProgress.value
+                        val range =
+                            ContainerTransformTokens.SourceFadeEndRemaining -
+                                ContainerTransformTokens.SourceFadeStartRemaining
+                        ((ContainerTransformTokens.SourceFadeEndRemaining - remaining) / range)
+                            .coerceIn(0f, 1f)
+                    } else {
+                        1f
+                    }
+            }
     }
 }
 
@@ -349,7 +394,23 @@ fun Modifier.containerTransformTarget(
     val animatedContentScope = LocalNavAnimatedContentScope.current ?: return this
 
     val own = currentScreenId()
-    val scoped = rememberSaveable(key) { screenKey(key, ContainerTransformRegistry.hosts[key]?.lastOrNull { it != own }) }
+    val hostScreenId: String? =
+        remember(key) {
+            ContainerTransformRegistry.hosts[key]?.lastOrNull { it != own }
+        }
+    if (hostScreenId == null) return this
+    val scoped = screenKey(key, hostScreenId)
+
+    if (own.isNotEmpty()) {
+        DisposableEffect(own, hostScreenId) {
+            ContainerTransformRegistry.activeSourceHosts[own] = hostScreenId
+            onDispose {
+                if (ContainerTransformRegistry.activeSourceHosts[own] == hostScreenId) {
+                    ContainerTransformRegistry.activeSourceHosts.remove(own)
+                }
+            }
+        }
+    }
 
     val density = LocalDensity.current
     val fallbackRadiusPx = with(density) { sourceCornerRadius.toPx() }
@@ -377,14 +438,8 @@ fun Modifier.containerTransformTarget(
             .sharedBounds(
                 sharedContentState = sharedState,
                 animatedVisibilityScope = animatedContentScope,
-                enter = fadeIn(tween(220, delayMillis = 35)),
-                exit = fadeOut(
-                    tween(
-                        durationMillis = 170,
-                        delayMillis = 250,
-                        easing = ContainerTransformTokens.CloseEasing,
-                    ),
-                ),
+                enter = EnterTransition.None,
+                exit = ExitTransition.None,
                 boundsTransform = ContainerBoundsTransform,
                 resizeMode =
                     SharedTransitionScope.ResizeMode.scaleToBounds(
@@ -395,6 +450,23 @@ fun Modifier.containerTransformTarget(
                 clipInOverlayDuringTransition = clip,
             )
     }
+}
+
+internal fun hasActiveSourceForEntry(
+    targetEntry: NavBackStackEntry,
+    sourceEntry: NavBackStackEntry,
+): Boolean {
+    val key = containerTransformKeyForEntry(targetEntry) ?: return false
+    return ContainerTransformRegistry.hosts[key]?.contains(sourceEntry.id) == true
+}
+
+internal fun hasConfirmedSharedPair(
+    initialEntry: NavBackStackEntry,
+    targetEntry: NavBackStackEntry,
+): Boolean {
+    if (containerTransformKeyForEntry(initialEntry) == null) return false
+    val hostScreenId = ContainerTransformRegistry.activeSourceHosts[initialEntry.id] ?: return false
+    return hostScreenId == targetEntry.id
 }
 
 internal fun containerTransformKeyForEntry(entry: NavBackStackEntry): String? {
@@ -427,6 +499,12 @@ internal fun containerTransformKeyForEntry(entry: NavBackStackEntry): String? {
 
         "top_playlist/{top}" -> args.getString("top")?.let { "playlist-$it" }
 
+        "youtube_browse/{browseId}" ->
+            args.getString("browseId")?.let { browseId ->
+                val params = args.getString("params")?.takeIf { it.isNotBlank() }
+                if (params != null) "youtube_browse-$browseId-$params" else "youtube_browse-$browseId"
+            }
+
         else -> null
     }
 }
@@ -454,10 +532,18 @@ internal fun NavGraphBuilder.yumaComposable(
     ) { backStackEntry ->
         CompositionLocalProvider(LocalNavAnimatedContentScope provides this) {
             val key = containerTransformKeyForEntry(backStackEntry)
+            val entryId = backStackEntry.id
+            DisposableEffect(entryId) {
+                onDispose {
+                    ContainerTransformRegistry.clearPopping(entryId)
+                }
+            }
+            val isPredictiveBackCapable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
             val transitionBlurEnabled =
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     LocalTransitionBlurEnabled.current &&
-                    !LocalAnimationsDisabled.current
+                    !LocalAnimationsDisabled.current &&
+                    (isPredictiveBackCapable || key == null)
             val density = LocalDensity.current
             val maxBlurPx =
                 remember(density) {
@@ -490,10 +576,11 @@ internal fun NavGraphBuilder.yumaComposable(
             val blurModifier =
                 if (blurProgress != null) {
                     Modifier.graphicsLayer {
+                        val isPopping = ContainerTransformRegistry.isPopping(entryId)
                         val progress = blurProgress.value
                         val radiusPx = progress * maxBlurPx
                         renderEffect =
-                            if (progress > 0.01f && radiusPx > 0.5f) {
+                            if (!isPopping && progress > 0.01f && radiusPx > 0.5f) {
                                 BlurEffectCache.element(radiusPx)
                             } else {
                                 null
